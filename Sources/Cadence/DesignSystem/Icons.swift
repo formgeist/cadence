@@ -221,6 +221,13 @@ struct CadenceGlyph: Sendable {
         .rect(13.5, 13.5, 6.5, 6.5, radius: 1.8, filled: false),
     ])
     private static let list = CadenceGlyph([.line("M4 6.5h16M4 12h16M4 17.5h16")])
+    /// A deck from above: plinth, record and the arm swung onto it.
+    private static let turntable = CadenceGlyph([
+        .rect(3, 4, 18, 16, radius: 2.5, filled: false),
+        .ring(10.5, 12, 5),
+        .dot(10.5, 12, 1.1),
+        .line("M17.5 6.8v6.4l-2.8 2.8"),
+    ])
     private static let track = CadenceGlyph([
         .line("M9.5 17V6.2l10-2V15"), .ring(7, 17.2, 2.5), .ring(17, 15.2, 2.5),
     ])
@@ -326,7 +333,8 @@ struct CadenceGlyph: Sendable {
 
     /// Keyed by the SF Symbol each glyph replaces, plus two names with no SF
     /// equivalent that the app reuses for a verb: `text.badge.plus` (add to
-    /// playlist) and `music.note.list` (the playlist itself).
+    /// playlist) and `music.note.list` (the playlist itself). `turntable` has
+    /// no SF Symbol at all and is keyed by what it draws.
     static let table: [String: CadenceGlyph] = [
         "play.fill": play,
         "pause.fill": pause,
@@ -362,6 +370,7 @@ struct CadenceGlyph: Sendable {
         "square.grid.2x2": grid,
         "sidebar.right": sidebarRight,
         "list.bullet": list,
+        "turntable": turntable,
         "music.note": track,
         "headphones": headphones,
         "plus": plus,
