@@ -60,7 +60,7 @@ struct ImmersiveView: View {
 
     private var topBar: some View {
         HStack {
-            Color.clear.frame(width: Tokens.Layout.trafficLightInset, height: 1)
+            TrafficLightSpacer()
             Wordmark(isPlaying: playback.isPlaying)
             Spacer()
             Button { model.isImmersive = false } label: {
