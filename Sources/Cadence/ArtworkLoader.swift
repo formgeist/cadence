@@ -72,11 +72,14 @@ final class ArtworkLoader {
         inFlight[key] = slot
         Task { [weak self] in
             // Retina: ask for twice the point size so the thumbnail is sharp.
-            let data = try? await store.thumbnail(for: id, maxPixelSize: size * 2)
+            // Nil means the cover does not exist; nil from a throw means it
+            // could not be read just now, as when another Mac's server is
+            // slow or asleep, and is not remembered as a miss.
+            let data = await Self.fetch(id, size: size * 2, from: store)
             // Off the main actor: `Self.decode` is `nonisolated`, so this hop
             // lands on the cooperative pool rather than resuming on the actor
             // that kicked off the `Task`.
-            let image = await Self.decode(data)
+            let image = await Self.decode(data ?? nil)
             guard let self else { return }
             // A `forget(_:)` while this was in flight has already dropped the
             // key and likely kicked off a fresh attempt — this one must not
@@ -87,8 +90,29 @@ final class ArtworkLoader {
             if let image {
                 self.images.setObject(slot, forKey: key as NSString, cost: Self.decodedCost(of: image))
                 slot.image = image
-            } else {
+            } else if data != nil {
                 self.misses.insert(key)
+            }
+            // A cover that could not be read is left unrecorded, so the next
+            // view to ask for it tries again.
+        }
+        return nil
+    }
+
+    /// Waits before each retry of a cover that could not be read.
+    private nonisolated static let retryDelays: [Duration] = [.seconds(1), .seconds(3), .seconds(8)]
+
+    /// The store's answer: `.some(nil)` for a cover that does not exist, nil
+    /// for one that still could not be read after a few tries.
+    private nonisolated static func fetch(
+        _ id: Artwork.ID, size: Int, from store: any ArtworkStore
+    ) async -> Data?? {
+        for delay in retryDelays + [nil] {
+            do {
+                return .some(try await store.thumbnail(for: id, maxPixelSize: size))
+            } catch {
+                guard let delay, !Task.isCancelled else { return nil }
+                try? await Task.sleep(for: delay)
             }
         }
         return nil

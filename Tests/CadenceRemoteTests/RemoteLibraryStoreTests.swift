@@ -1,5 +1,8 @@
 import Testing
 import Foundation
+import CoreGraphics
+import ImageIO
+import UniformTypeIdentifiers
 import CadenceCore
 import CadenceLibrary
 @testable import CadenceServer
@@ -159,8 +162,11 @@ struct RemoteArtworkStoreTests {
 
             server.listener.stop()
             #expect(try await covers.full(for: id) == bytes)
-            // Neither cached nor reachable: a placeholder, not an error.
-            #expect(try await covers.full(for: String(repeating: "a", count: 64)) == nil)
+            // Neither cached nor reachable: an error, so the app asks again
+            // later rather than remembering the cover as missing.
+            await expectError(.unreachable) {
+                _ = try await covers.full(for: String(repeating: "a", count: 64))
+            }
 
             // The id is not a file name.
             let names = try FileManager.default.contentsOfDirectory(atPath: directory.path)
@@ -179,6 +185,50 @@ struct RemoteArtworkStoreTests {
                 directory: server.directory.appendingPathComponent("client-art"))
             #expect(try await covers.full(for: String(repeating: "b", count: 64)) == nil)
         }
+    }
+
+    @Test("A grid's worth of covers asked for at once all arrive")
+    func burst() async throws {
+        try await withServer { server in
+            var ids: [String] = []
+            for seed in 0..<200 { ids.append(try await server.artwork.store(Self.jpeg(seed))) }
+            // A short timeout stands in for a slow network: sent all at once,
+            // most of these used to wait out their timeout in the queue.
+            let paired = try await server.pair()
+            let client = RemoteLibraryClient(credentials: paired.credentials, timeout: 3)
+            let covers = RemoteArtworkStore(
+                client: client, directory: server.directory.appendingPathComponent("client-art"))
+
+            let arrived = await withTaskGroup(of: Bool.self) { group in
+                for id in ids {
+                    group.addTask { (try? await covers.thumbnail(for: id, maxPixelSize: 400)) != nil }
+                }
+                return await group.reduce(0) { $0 + ($1 ? 1 : 0) }
+            }
+            #expect(arrived == ids.count)
+        }
+    }
+
+    /// A distinct, real JPEG per seed, large enough that cutting a thumbnail
+    /// takes the server a moment.
+    private static func jpeg(_ seed: Int) -> Data {
+        let side = 1_400
+        let context = CGContext(
+            data: nil, width: side, height: side, bitsPerComponent: 8, bytesPerRow: 0,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
+        for band in 0..<40 {
+            context.setFillColor(red: CGFloat((seed * 13 + band * 7) % 255) / 255,
+                                 green: CGFloat((seed * 3 + band) % 255) / 255,
+                                 blue: CGFloat(band * 6 % 255) / 255, alpha: 1)
+            context.fill(CGRect(x: band * 30, y: (band * seed) % 900, width: 400, height: 500))
+        }
+        let output = NSMutableData()
+        let destination = CGImageDestinationCreateWithData(
+            output, UTType.jpeg.identifier as CFString, 1, nil)!
+        CGImageDestinationAddImage(destination, context.makeImage()!, nil)
+        CGImageDestinationFinalize(destination)
+        return output as Data
     }
 }
 
