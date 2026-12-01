@@ -14,7 +14,7 @@ struct TitleBarView: View {
         @Bindable var model = model
 
         HStack(spacing: Tokens.Space.l) {
-            Color.clear.frame(width: Tokens.Layout.trafficLightInset, height: 1)
+            TrafficLightSpacer()
 
             HStack(spacing: Tokens.Space.xs) {
                 NavigationChevron(direction: .backward, isEnabled: model.canGoBack) {
