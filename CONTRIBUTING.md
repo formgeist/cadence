@@ -103,7 +103,7 @@ Development Mode app needs its owner on Premium.
 
 ## The layering rule
 
-Cadence is six targets, and the dependency direction is the design:
+Cadence is eight targets, and the dependency direction is the design:
 
 | Target | May depend on | Contains |
 |---|---|---|
@@ -112,7 +112,9 @@ Cadence is six targets, and the dependency direction is the design:
 | `CadenceLibrary` | GRDB | SQLite store, FTS5 search, FLAC tag reader, import scanner, artwork cache |
 | `CadenceAudio` | SFBAudioEngine | decode, gapless, metadata for every non-FLAC format |
 | `CadenceServer` | **nothing third-party** | the read-only library server: HTTP parser, OpenSubsonic envelope, endpoints — see [docs/library-server.md](docs/library-server.md) |
-| `Cadence` | all five | the app — views, design tokens, snapshot and diagnostic tools |
+| `CadenceRemote` | **nothing third-party** | the client for a paired Mac's server: typed OpenSubsonic calls over a pinned TLS session, pairing, downloads |
+| `CadenceLocal` | GRDB, through `CadenceLibrary` | a library on the device read through the same client: `CadenceServer` answering in process |
+| `Cadence` | all of the above except `CadenceLocal` | the app — views, design tokens, snapshot and diagnostic tools |
 
 Two things follow that a change must not break:
 

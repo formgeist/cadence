@@ -46,8 +46,8 @@ jobs:
       - name: Test
         run: swift test
 
-      # CadenceCore, CadenceDesign, CadenceRemote, CadenceLibrary and
-      # CadenceServer must keep building for iOS for cadence-ios.
+      # CadenceCore, CadenceDesign, CadenceRemote and CadenceLocal (with
+      # CadenceLibrary and CadenceServer) must keep building for iOS.
       - name: Build for iOS
         run: make ios-check
 
