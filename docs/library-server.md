@@ -814,6 +814,16 @@ as empty. Every write throws `RemoteError.readOnly` without asking the Mac.
 `RemoteArtworkStore` fetches covers by the id a track already holds and keeps
 each answer on disk under a digest of the id and size.
 
+**Editing the library on a phone.** The sharing protocol stays read-only:
+nothing paired with a Mac can change its library. A library on the phone
+itself (`LocalLibrary`, in CadenceLocal) is read through the same client
+and an in-process server, but its playlists and likes are edited around
+the protocol, straight in its own store, by `LocalLibrary`'s editing
+methods. They take the wire ids the screens hold (`tr-…`, `pl-…`), which is
+why `WireID` is `package` rather than internal, and refuse any other id.
+Each write moves `libraryRevision` through the store's triggers, as an
+edit on the Mac does; the app clears its metadata cache and reloads.
+
 ## The Mac as a client
 
 The Mac app can show another Mac's library instead of its own: a work laptop
