@@ -4,11 +4,11 @@ import PackageDescription
 let package = Package(
     name: "Cadence",
     // iOS is here for the library products cadence-ios depends on:
-    // CadenceCore, CadenceDesign and CadenceRemote. CadenceLibrary and
-    // CadenceServer also build for iOS, for a library kept on the phone; what
-    // only the Mac needs (FSEvents, the TLS identity store) is behind
-    // `#if os(macOS)`. The app and CadenceAudio are macOS-only. The string
-    // form is because `.v26` needs tools 6.2.
+    // CadenceCore, CadenceDesign, CadenceRemote and CadenceLocal, which
+    // brings CadenceLibrary and CadenceServer for a library kept on the
+    // phone. What only the Mac needs (FSEvents, the TLS identity store) is
+    // behind `#if os(macOS)`. The app and CadenceAudio are macOS-only. The
+    // string form is because `.v26` needs tools 6.2.
     platforms: [.macOS(.v14), .iOS("26.0")],
     products: [
         .library(name: "CadenceCore", targets: ["CadenceCore"]),
@@ -17,6 +17,7 @@ let package = Package(
         .library(name: "CadenceDesign", targets: ["CadenceDesign"]),
         .library(name: "CadenceServer", targets: ["CadenceServer"]),
         .library(name: "CadenceRemote", targets: ["CadenceRemote"]),
+        .library(name: "CadenceLocal", targets: ["CadenceLocal"]),
         .executable(name: "Cadence", targets: ["Cadence"]),
     ],
     dependencies: [
@@ -78,6 +79,14 @@ let package = Package(
             dependencies: ["CadenceCore"]
         ),
 
+        // A library kept on the device, read with the client built for a
+        // paired Mac: the Mac's own server, answering in process. For the iOS
+        // app; it brings GRDB, which CadenceRemote deliberately does not.
+        .target(
+            name: "CadenceLocal",
+            dependencies: ["CadenceCore", "CadenceLibrary", "CadenceServer", "CadenceRemote"]
+        ),
+
         .executableTarget(
             name: "Cadence",
             dependencies: ["CadenceCore", "CadenceLibrary", "CadenceAudio", "CadenceDesign",
@@ -114,6 +123,20 @@ let package = Package(
         .testTarget(
             name: "CadenceRemoteTests",
             dependencies: [
+                "CadenceRemote",
+                "CadenceServer",
+                "CadenceCore",
+                "CadenceLibrary",
+                .product(name: "Testing", package: "swift-testing"),
+            ]
+        ),
+
+        // The client against the same server in process, and the answers
+        // compared with the ones it gives over TLS.
+        .testTarget(
+            name: "CadenceLocalTests",
+            dependencies: [
+                "CadenceLocal",
                 "CadenceRemote",
                 "CadenceServer",
                 "CadenceCore",

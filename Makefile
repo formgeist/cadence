@@ -26,9 +26,9 @@ test: $(CREDENTIALS)
 
 ## Build every product cadence-ios can use for the iOS Simulator, so
 ## macOS-only code that slips into them fails here and not in cadence-ios.
-## CadenceServer pulls in CadenceLibrary. Needs a full Xcode with the iOS
-## platform installed.
-IOS_PRODUCTS := CadenceCore CadenceDesign CadenceRemote CadenceServer
+## CadenceLocal pulls in CadenceLibrary and CadenceServer. Needs a full
+## Xcode with the iOS platform installed.
+IOS_PRODUCTS := CadenceCore CadenceDesign CadenceRemote CadenceLocal
 ios-check:
 	@for product in $(IOS_PRODUCTS); do \
 		echo "Building $$product for iOS"; \

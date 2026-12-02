@@ -5,7 +5,8 @@ import Foundation
 ///
 /// Every request goes over TLS 1.3 to the paired server, whose certificate is
 /// checked against the pinned fingerprint before anything is sent, and
-/// carries this device's API key. Every failure is a `RemoteError`, except
+/// carries this device's API key. A library kept on the device is read the
+/// same way through a different `RemoteTransport`. Every failure is a `RemoteError`, except
 /// cancellation, which is a `CancellationError`.
 ///
 /// Nothing is read-write: the library API has no write path.
@@ -23,18 +24,28 @@ public final class RemoteLibraryClient: Sendable {
     public let credentials: RemoteCredentials
     /// Where browse answers are kept, when the app gives one.
     public let cache: RemoteMetadataCache?
-    private let session: PinnedSession
+    private let session: any RemoteTransport
 
     /// - Parameters:
     ///   - cache: Keeps each browse answer, so `source: .cache` can show the
     ///     library without the Mac. Search, songs and files are not cached.
     ///   - timeout: Seconds to wait for each answer. Short, so that a Mac
     ///     that is asleep is reported as unreachable promptly.
-    public init(credentials: RemoteCredentials, cache: RemoteMetadataCache? = nil,
+    public convenience init(credentials: RemoteCredentials, cache: RemoteMetadataCache? = nil,
                 timeout: TimeInterval = 15) {
+        self.init(credentials: credentials,
+                  transport: PinnedSession(fingerprint: credentials.server.fingerprint, timeout: timeout),
+                  cache: cache)
+    }
+
+    /// A client that sends its requests through `transport` instead of to
+    /// the paired Mac. `credentials` still supply the API key each request
+    /// carries; their address is only used to build the request's URL.
+    public init(credentials: RemoteCredentials, transport: any RemoteTransport,
+                cache: RemoteMetadataCache? = nil) {
         self.credentials = credentials
         self.cache = cache
-        session = PinnedSession(fingerprint: credentials.server.fingerprint, timeout: timeout)
+        session = transport
     }
 
     deinit { session.invalidate() }
