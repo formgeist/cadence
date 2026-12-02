@@ -70,9 +70,11 @@ enum PlayHarness {
         // the scanner assigned, which is what Now Playing needs. Reading the
         // file directly gives correct tags but no artwork reference, so a
         // harness that only did that would report a gap the app does not have.
-        var tracks = files.compactMap { url -> Track? in
-            guard let reader = router.reader(for: url) else { return nil }
-            return try? reader.readTrack(at: url)
+        var tracks: [Track] = []
+        for url in files {
+            guard let reader = router.reader(for: url),
+                  let track = try? await reader.readTrack(at: url) else { continue }
+            tracks.append(track)
         }
         if let stored = try? await storedTracks(for: files), !stored.isEmpty {
             tracks = files.compactMap { url in

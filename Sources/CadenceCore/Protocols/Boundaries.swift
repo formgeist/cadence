@@ -72,19 +72,23 @@ extension PlayerEngine {
 /// Reads tags off a file. Implementations are expected to be forgiving:
 /// `TRACKNUMBER=3/12`, multiple ARTIST fields, `DATE=1969-08-15` and missing
 /// STREAMINFO values are all normal in the wild — see PLAN.md §7.
+///
+/// Async because AVFoundation, the reader on iOS, only loads asynchronously.
+/// A reader that works synchronously (FLAC, SFB) conforms with plain
+/// synchronous methods.
 public protocol MetadataReader: Sendable {
-    func readTrack(at url: URL) throws -> Track
-    func readArtwork(at url: URL) throws -> Data?
+    func readTrack(at url: URL) async throws -> Track
+    func readArtwork(at url: URL) async throws -> Data?
     /// Both in a single pass. The scanner wants tags and cover for every file,
     /// and reading twice doubles the syscalls across a library.
-    func readTrackAndArtwork(at url: URL) throws -> (track: Track, artwork: Data?)
+    func readTrackAndArtwork(at url: URL) async throws -> (track: Track, artwork: Data?)
 }
 
 extension MetadataReader {
     /// Correct for any reader; implementations that can genuinely do it in one
     /// read should override.
-    public func readTrackAndArtwork(at url: URL) throws -> (track: Track, artwork: Data?) {
-        (try readTrack(at: url), try readArtwork(at: url))
+    public func readTrackAndArtwork(at url: URL) async throws -> (track: Track, artwork: Data?) {
+        (try await readTrack(at: url), try await readArtwork(at: url))
     }
 }
 

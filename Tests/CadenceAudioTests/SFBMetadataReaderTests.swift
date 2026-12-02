@@ -80,15 +80,15 @@ struct MetadataRouterTests {
     }
 
     @Test("Files go to the reader registered for their extension")
-    func routesByExtension() throws {
+    func routesByExtension() async throws {
         let router = MetadataRouter([
             "flac": StubReader(name: "flac-reader"),
             "m4a": StubReader(name: "sfb-reader"),
         ])
         let flac = try #require(router.reader(for: URL(fileURLWithPath: "/a.flac")))
         let alac = try #require(router.reader(for: URL(fileURLWithPath: "/a.m4a")))
-        #expect(try flac.readTrack(at: URL(fileURLWithPath: "/a.flac")).title == "flac-reader")
-        #expect(try alac.readTrack(at: URL(fileURLWithPath: "/a.m4a")).title == "sfb-reader")
+        #expect(try await flac.readTrack(at: URL(fileURLWithPath: "/a.flac")).title == "flac-reader")
+        #expect(try await alac.readTrack(at: URL(fileURLWithPath: "/a.m4a")).title == "sfb-reader")
     }
 
     @Test("Extensions are matched case-insensitively")
@@ -104,7 +104,7 @@ struct MetadataRouterTests {
     }
 
     @Test("Merging layers a specialised reader over a general one")
-    func merging() throws {
+    func merging() async throws {
         // How the app composes it: SFB handles everything, then the dedicated
         // FLAC reader takes .flac back.
         let general = MetadataRouter(StubReader(name: "sfb"), extensions: ["flac", "m4a", "mp3"])
@@ -113,8 +113,8 @@ struct MetadataRouterTests {
 
         let flac = try #require(merged.reader(for: URL(fileURLWithPath: "/a.flac")))
         let mp3 = try #require(merged.reader(for: URL(fileURLWithPath: "/a.mp3")))
-        #expect(try flac.readTrack(at: URL(fileURLWithPath: "/a")).title == "flac")
-        #expect(try mp3.readTrack(at: URL(fileURLWithPath: "/a")).title == "sfb")
+        #expect(try await flac.readTrack(at: URL(fileURLWithPath: "/a")).title == "flac")
+        #expect(try await mp3.readTrack(at: URL(fileURLWithPath: "/a")).title == "sfb")
         #expect(merged.supportedExtensions == ["flac", "m4a", "mp3"])
     }
 }

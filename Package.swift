@@ -131,8 +131,9 @@ let package = Package(
             ]
         ),
 
-        // The client against the same server in process, and the answers
-        // compared with the ones it gives over TLS.
+        // The client against the same server in process, the answers
+        // compared with the ones it gives over TLS, and the AVFoundation
+        // tag reader.
         .testTarget(
             name: "CadenceLocalTests",
             dependencies: [
@@ -141,8 +142,13 @@ let package = Package(
                 "CadenceServer",
                 "CadenceCore",
                 "CadenceLibrary",
+                // To check the AVFoundation reader against the Mac's.
+                "CadenceAudio",
                 .product(name: "Testing", package: "swift-testing"),
-            ]
+            ],
+            // A few seconds of tagged audio per format, made with ffmpeg; see
+            // Fixtures/README.md.
+            resources: [.copy("Fixtures")]
         ),
 
         .testTarget(
