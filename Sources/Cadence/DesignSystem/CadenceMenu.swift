@@ -493,6 +493,9 @@ final class MenuPresenter {
                  at point: CGPoint,
                  in parent: NSWindow?,
                  onDismiss: @escaping () -> Void = {}) {
+        // A right-click on something with no verbs, such as another Mac's
+        // folder, opens nothing rather than an empty panel.
+        guard !items.isEmpty else { return }
         present(items,
                 from: CGRect(origin: point, size: .zero),
                 gap: 0,

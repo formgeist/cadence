@@ -142,8 +142,17 @@ extension Playlist {
             id: id, name: playlist.name,
             trackIDs: entries.compactMap { RemoteIDs.uuid($0.id, prefix: "tr-") },
             duration: TimeInterval(playlist.duration),
+            folderID: playlist.cadenceFolderId.flatMap { RemoteIDs.uuid($0, prefix: "pf-") },
             artworkID: playlist.coverArt,
             updatedAt: (playlist.changed ?? playlist.created).flatMap(RemoteIDs.date))
+    }
+}
+
+extension PlaylistFolder {
+    /// Nil for a folder whose id is not one Cadence's server issues.
+    public init?(remote folder: RemotePlaylistFolder) {
+        guard let id = RemoteIDs.uuid(folder.id, prefix: "pf-") else { return nil }
+        self.init(id: id, name: folder.name)
     }
 }
 

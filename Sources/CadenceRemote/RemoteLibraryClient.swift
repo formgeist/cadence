@@ -129,8 +129,16 @@ public final class RemoteLibraryClient: Sendable {
 
     /// Every playlist, without its songs, in the Mac's sidebar order.
     public func playlists(source: RemoteReadSource = .network) async throws -> [RemotePlaylist] {
-        try await payload("getPlaylists", "playlists", [], as: PlaylistsPayload.self,
-                          source: source).playlist ?? []
+        try await playlistList(source: source).playlists
+    }
+
+    /// Every playlist, without its songs, and the sidebar folders they are
+    /// filed in. A Mac too old to share folders sends none, and the
+    /// playlists then all read as top level.
+    public func playlistList(source: RemoteReadSource = .network) async throws -> RemotePlaylistList {
+        let answer = try await payload("getPlaylists", "playlists", [], as: PlaylistsPayload.self,
+                                       source: source)
+        return RemotePlaylistList(playlists: answer.playlist ?? [], folders: answer.cadenceFolder ?? [])
     }
 
     /// A playlist with its songs, in playlist order.

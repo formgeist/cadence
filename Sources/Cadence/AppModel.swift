@@ -1657,8 +1657,11 @@ final class AppModel {
 
     /// Whether `target` takes `drop` at all. Tracks have no home in a folder
     /// or at the top level, and a playlist dropped on itself goes nowhere.
+    /// Another Mac's sidebar takes nothing: its folders are shown, not kept
+    /// here.
     func accepts(_ drop: SidebarDrop, on target: SidebarDropTarget) -> Bool {
-        switch (drop, target) {
+        guard canEditLibrary else { return false }
+        return switch (drop, target) {
         case (.tracks(let ids), .playlist): !ids.isEmpty
         case (.tracks, _): false
         case (.playlist(let id), .playlist(let sibling, _)): id != sibling.id

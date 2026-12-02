@@ -354,7 +354,7 @@ private struct FolderGroup: View {
                 if members.isEmpty {
                     // Says what the folder is for, rather than leaving an
                     // open folder that looks like it failed to load.
-                    Text("Drag playlists here")
+                    Text(model.canEditLibrary ? "Drag playlists here" : "No playlists")
                         .font(Tokens.Typography.sans(11.5, .medium))
                         .foregroundStyle(isTargeted
                                          ? Tokens.Palette.accent : Color(hex: 0x55555F))

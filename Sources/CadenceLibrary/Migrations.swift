@@ -364,6 +364,21 @@ public enum Migrations {
             }
         }
 
+        // Playlist folders are shared with paired devices too, so making,
+        // renaming or deleting one moves the revision like a playlist edit.
+        // Filing a playlist already did, through the playlist table.
+        migrator.registerMigration("v18-playlist-folder-revision") { db in
+            for event in ["INSERT", "UPDATE", "DELETE"] {
+                try db.execute(sql: """
+                    CREATE TRIGGER playlistFolder_\(event.lowercased())_revision
+                    AFTER \(event) ON playlistFolder
+                    BEGIN
+                        UPDATE libraryRevision SET value = value + 1 WHERE id = 1;
+                    END
+                    """)
+            }
+        }
+
         return migrator
     }
 

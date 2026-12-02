@@ -266,9 +266,20 @@ struct LibraryEndpoints: Sendable {
     // MARK: - getPlaylists, getPlaylist
 
     /// Every playlist, in the Mac's sidebar order. Sidebar folders have no
-    /// counterpart in the protocol, so the list is flat.
+    /// counterpart in the protocol, so they ride beside the flat list as
+    /// Cadence's own `cadenceFolder`, and each playlist names its folder.
     func playlists() async throws -> Playlists {
-        Playlists(playlist: try await library.playlists().map { PlaylistItem($0) })
+        let folders = try await library.playlistFolders()
+        let known = Set(folders.map(\.id))
+        return Playlists(
+            playlist: try await library.playlists().map { playlist in
+                var item = PlaylistItem(playlist)
+                // A folder that is gone files its playlists at the top
+                // level, as the Mac's sidebar shows them.
+                if let folder = playlist.folderID, !known.contains(folder) { item.cadenceFolderId = nil }
+                return item
+            },
+            cadenceFolder: folders.map(PlaylistFolderItem.init))
     }
 
     func playlist(_ request: HTTPRequest) async throws -> PlaylistItem {
