@@ -1,7 +1,8 @@
-# AVMetadataReader fixtures
+# Audio fixtures
 
 Fractions of a second of a 440 Hz tone, tagged, one file per format the iOS
-app plays. Made with ffmpeg 8 from `cover.png` (an 8×8 red square):
+app plays (FLAC for `LocalLibrary`'s scan, which reads it with the FLAC
+reader). Made with ffmpeg 8 from `cover.png` (an 8×8 red square):
 
 ```bash
 TAGS=(-metadata title="Morning Static" -metadata artist="Vera Lindqvist"
@@ -22,6 +23,11 @@ ffmpeg "${SINE[@]}" -i cover.png -map 0 -map 1 -c:a aac -b:a 128k -ar 48000 \
 ffmpeg -f lavfi -i "sine=frequency=440:duration=0.05:sample_rate=96000" -i cover.png -map 0 -map 1 \
   -c:a alac -sample_fmt s32p -ar 96000 -c:v png -disposition:v attached_pic "${TAGS[@]}" \
   -metadata track=3/12 -metadata disc=1/2 -metadata date=1999 tagged-alac.m4a
+
+ffmpeg -f lavfi -i "sine=frequency=440:duration=0.1" -i cover.png -map 0 -map 1 -c:a flac -ar 44100 \
+  -c:v png -disposition:v attached_pic -metadata title="Slow Hours" -metadata artist="Vera Lindqvist" \
+  -metadata album_artist="Lindqvist Ensemble" -metadata album="Sound of the Slow Hours" \
+  -metadata genre=Ambient -metadata track=4/12 -metadata disc=1/2 -metadata date=1999 tagged.flac
 
 ffmpeg "${SINE[@]}" -c:a pcm_s16le -ar 44100 -map_metadata -1 -fflags +bitexact plain.wav
 
