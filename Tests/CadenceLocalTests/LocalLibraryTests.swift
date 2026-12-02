@@ -173,3 +173,142 @@ struct LocalLibraryTests {
         #expect(LibraryTrackSource.trackID(fromSongID: "tr-nonsense") == nil)
     }
 }
+
+extension MusicFolders {
+    /// A folder outside Documents, as the folder picker would hand over:
+    /// in iCloud Drive, on a USB drive. Holds copies of two fixtures.
+    func makeElsewhere(_ name: String = "Elsewhere") throws -> URL {
+        let folder = root.appendingPathComponent(name, isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        for file in ["tagged.mp3", "tagged.flac"] {
+            let source = try #require(Bundle.module.url(forResource: file, withExtension: nil,
+                                                        subdirectory: "Fixtures"))
+            try FileManager.default.copyItem(at: source, to: folder.appendingPathComponent(file))
+        }
+        return folder
+    }
+}
+
+@Suite("Linked folders and iCloud placeholders", .serialized)
+struct LinkedFolderTests {
+
+    @Test("A linked folder is scanned with Documents, and unlinking takes its tracks out")
+    func linkScanUnlink() async throws {
+        try await withFolders { folders in
+            let elsewhere = try folders.makeElsewhere()
+            let library = try await folders.open()
+            let linked = try await library.link(elsewhere)
+            #expect(linked.isAvailable && linked.name == "Elsewhere")
+
+            let result = try await library.scan()
+            #expect(result.summary.imported == MusicFolders.playable.count + 2)
+            #expect(result.unavailableFolders == 0)
+
+            try await library.unlink(linked.id)
+            #expect(await library.linkedFolders().isEmpty)
+            #expect(try await library.store.allTracks().count == MusicFolders.playable.count)
+            // The files themselves are not touched.
+            #expect(FileManager.default.fileExists(atPath: elsewhere.appendingPathComponent("tagged.mp3").path))
+            #expect(try await library.scan().summary.removed == 0)
+        }
+    }
+
+    @Test("Folders that are, contain or sit inside a library folder are refused")
+    func overlaps() async throws {
+        try await withFolders { folders in
+            let elsewhere = try folders.makeElsewhere()
+            let library = try await folders.open()
+            try await library.link(elsewhere)
+
+            let inside = folders.music.appendingPathComponent("Vera Lindqvist", isDirectory: true)
+            for folder in [folders.music, inside, elsewhere, folders.root] {
+                await #expect(throws: LocalLibrary.LinkError.self) { try await library.link(folder) }
+            }
+            let missing = folders.root.appendingPathComponent("Nowhere", isDirectory: true)
+            await #expect(throws: LocalLibrary.LinkError.unreadable) { try await library.link(missing) }
+            #expect(await library.linkedFolders().count == 1)
+        }
+    }
+
+    @Test("A linked folder is remembered, and followed when it moves")
+    func remembersAndFollows() async throws {
+        try await withFolders { folders in
+            let elsewhere = try folders.makeElsewhere()
+            let first = try await folders.open()
+            try await first.link(elsewhere)
+            try await first.scan()
+            let ids = Set(try await first.store.allTracks().map(\.id))
+
+            let renamed = folders.root.appendingPathComponent("Renamed", isDirectory: true)
+            try FileManager.default.moveItem(at: elsewhere, to: renamed)
+
+            let second = try await folders.open()
+            let linked = try #require(await second.linkedFolders().first)
+            #expect(linked.isAvailable)
+            #expect(linked.url.lastPathComponent == "Renamed")
+            #expect(Set(try await second.store.allTracks().map(\.id)) == ids)
+            let scan = try await second.scan()
+            #expect(scan.summary.imported == 0 && scan.summary.removed == 0)
+        }
+    }
+
+    @Test("A folder that can't be reached keeps its tracks and is not scanned")
+    func unavailable() async throws {
+        try await withFolders { folders in
+            let elsewhere = try folders.makeElsewhere()
+            let first = try await folders.open()
+            try await first.link(elsewhere)
+            try await first.scan()
+            let count = try await first.store.allTracks().count
+
+            // As good as unplugged.
+            try FileManager.default.removeItem(at: elsewhere)
+
+            let second = try await folders.open()
+            let linked = try #require(await second.linkedFolders().first)
+            #expect(!linked.isAvailable)
+            let scan = try await second.scan()
+            #expect(scan.unavailableFolders == 1)
+            #expect(scan.summary.removed == 0)
+            #expect(try await second.store.allTracks().count == count)
+        }
+    }
+
+    @Test("A file iCloud swapped for a placeholder stays; a new placeholder waits")
+    func placeholders() async throws {
+        try await withFolders { folders in
+            let library = try await folders.open()
+            try await library.scan()
+            let song = try #require(try await library.client.search("plain").song.first)
+
+            let wav = folders.music.appendingPathComponent("plain.wav")
+            try FileManager.default.removeItem(at: wav)
+            try Data().write(to: LocalLibrary.placeholder(for: wav))
+            try Data().write(to: folders.music.appendingPathComponent(".New Song.mp3.icloud"))
+            try Data().write(to: folders.music.appendingPathComponent(".notes.txt.icloud"))
+
+            let scan = try await library.scan()
+            #expect(scan.summary.removed == 0)
+            #expect(scan.summary.imported == 0)
+            #expect(scan.waitingForDownload == 2)
+            #expect(try await library.store.allTracks().count == MusicFolders.playable.count)
+
+            // Not really in iCloud here, so it can't arrive: a clear failure.
+            await #expect(throws: PlaybackError.self) {
+                try await library.tracks.fileURL(for: RemoteTrackLocation.url(songID: song.id, suffix: "wav"))
+            }
+        }
+    }
+
+    @Test("Placeholder names map to the files they stand for")
+    func placeholderNames() {
+        let folder = URL(fileURLWithPath: "/music/Album", isDirectory: true)
+        #expect(LocalLibrary.realFile(forPlaceholder: folder.appendingPathComponent(".01 Song.flac.icloud"))
+                == folder.appendingPathComponent("01 Song.flac"))
+        #expect(LocalLibrary.realFile(forPlaceholder: folder.appendingPathComponent("01 Song.flac")) == nil)
+        #expect(LocalLibrary.realFile(forPlaceholder: folder.appendingPathComponent(".icloud")) == nil)
+        #expect(LocalLibrary.realFile(forPlaceholder: folder.appendingPathComponent("..icloud")) == nil)
+        #expect(LocalLibrary.placeholder(for: folder.appendingPathComponent("01 Song.flac"))
+                == folder.appendingPathComponent(".01 Song.flac.icloud"))
+    }
+}
