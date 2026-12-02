@@ -69,8 +69,8 @@ checking folders. Kill the demo when done.
 
 ## GitHub
 
-Both repositories are private on a free plan, so there is no branch
-protection, required checks or auto-merge.
+`cadence` is public; `cadence-ios` is private on a free plan. Neither has
+branch protection, required checks or auto-merge set up.
 
 - `cadence` PRs: the user merges. Don't open a PR or push a tag unless asked
   for that change.
