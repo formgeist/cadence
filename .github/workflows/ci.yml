@@ -11,7 +11,10 @@ concurrency:
 
 jobs:
   build-and-test:
-    runs-on: macos-15
+    # Intel: GitHub's Apple silicon runners were too short of capacity to
+    # take jobs at all (December 2026), leaving runs queued until they
+    # failed. Slower, but it runs.
+    runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v4
 
