@@ -477,6 +477,23 @@ struct ScannerTests {
         #expect(try await harness.store.tracks(matching: "glacier").isEmpty)
     }
 
+    @Test("A missing file the caller says to keep stays in the library")
+    func keepingMissing() async throws {
+        let harness = try Self.makeHarness()
+        defer { try? FileManager.default.removeItem(at: harness.root) }
+        try await harness.scanner.scan(folder: harness.music)
+
+        // As iCloud does to save space: the file goes, a placeholder stays.
+        for name in ["07-hydrofoil.flac", "08-glacier-mouth.flac"] {
+            try FileManager.default.removeItem(at: harness.music.appendingPathComponent(name))
+        }
+        let kept = LibraryScanner.normalize(harness.music.appendingPathComponent("07-hydrofoil.flac"))
+        let second = try await harness.scanner.scan(folder: harness.music, keepingMissing: [kept])
+        #expect(second.removed == 1)
+        #expect(try await !harness.store.tracks(matching: "hydrofoil").isEmpty)
+        #expect(try await harness.store.tracks(matching: "glacier").isEmpty)
+    }
+
     @Test("A folder named by an unresolved path still tracks deletions")
     func deletionSurvivesPathAliasing() async throws {
         let harness = try Self.makeHarness()

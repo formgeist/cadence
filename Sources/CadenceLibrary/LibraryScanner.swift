@@ -118,11 +118,16 @@ public actor LibraryScanner {
     /// no file changed, so nothing is re-read, and every `artworkID` keeps
     /// pointing at bytes that are gone. A full re-read is the way out of that,
     /// and the only one — which is why it is a mode rather than the default.
+    ///
+    /// Known files in `keepingMissing` stay in the library while they are not
+    /// on disk. For a file that is absent but not gone, such as an iCloud
+    /// file the system has swapped for a placeholder to save space.
     @discardableResult
     public func scan(
         folder: URL,
         force: Bool = false,
         removingMissing: Bool = true,
+        keepingMissing: Set<URL> = [],
         onProgress: (@Sendable (Progress) -> Void)? = nil
     ) async throws -> Summary {
 
@@ -152,6 +157,7 @@ public actor LibraryScanner {
             let onDisk = Set(files)
             gone = Set(known.keys.filter {
                 Self.isDescendant($0, of: root) && !onDisk.contains($0)
+                    && !keepingMissing.contains($0)
             })
         }
         var moves = try await MoveMatcher(gone: gone, known: known, store: store)
