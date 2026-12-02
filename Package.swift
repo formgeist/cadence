@@ -4,9 +4,11 @@ import PackageDescription
 let package = Package(
     name: "Cadence",
     // iOS is here for the library products cadence-ios depends on:
-    // CadenceCore, CadenceDesign and CadenceRemote. The app, CadenceLibrary and CadenceAudio
-    // are macOS-only and are never built for iOS, because no iOS product
-    // reaches them. The string form is because `.v26` needs tools 6.2.
+    // CadenceCore, CadenceDesign and CadenceRemote. CadenceLibrary and
+    // CadenceServer also build for iOS, for a library kept on the phone; what
+    // only the Mac needs (FSEvents, the TLS identity store) is behind
+    // `#if os(macOS)`. The app and CadenceAudio are macOS-only. The string
+    // form is because `.v26` needs tools 6.2.
     platforms: [.macOS(.v14), .iOS("26.0")],
     products: [
         .library(name: "CadenceCore", targets: ["CadenceCore"]),

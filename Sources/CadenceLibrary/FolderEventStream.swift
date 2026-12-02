@@ -1,3 +1,6 @@
+// FSEvents exists only on macOS. iOS has no way to watch a folder in the
+// background; the iOS app rescans when it comes to the foreground instead.
+#if os(macOS)
 import Foundation
 import CoreServices
 
@@ -78,3 +81,5 @@ public final class FolderEventStream {
         FSEventStreamRelease(stream)
     }
 }
+
+#endif

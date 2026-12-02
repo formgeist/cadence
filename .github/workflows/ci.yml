@@ -46,6 +46,11 @@ jobs:
       - name: Test
         run: swift test
 
+      # CadenceCore, CadenceDesign, CadenceRemote, CadenceLibrary and
+      # CadenceServer must keep building for iOS for cadence-ios.
+      - name: Build for iOS
+        run: make ios-check
+
       # release-only compile failures are a real category; make bench runs
       # release too.
       - name: Build (release)

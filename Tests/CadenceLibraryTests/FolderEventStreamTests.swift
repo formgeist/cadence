@@ -1,3 +1,4 @@
+#if os(macOS)
 import Testing
 import Foundation
 @testable import CadenceLibrary
@@ -65,3 +66,5 @@ struct FolderEventStreamTests {
         second.stop()
     }
 }
+
+#endif

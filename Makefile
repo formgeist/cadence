@@ -10,7 +10,7 @@ SNAPSHOT_DIR ?= Snapshots
 # so `make …` generates an empty stub before SwiftPM compiles the app target.
 CREDENTIALS := Sources/Cadence/LastFMCredentials.swift Sources/Cadence/SpotifyCredentials.swift
 
-.PHONY: build test run app dmg shots scan serve share-demo audio-check a11y bench clean
+.PHONY: build test ios-check run app dmg shots scan serve share-demo audio-check a11y bench clean
 
 Sources/Cadence/LastFMCredentials.swift:
 	@./Scripts/gen-lastfm-credentials.sh
@@ -23,6 +23,18 @@ build: $(CREDENTIALS)
 
 test: $(CREDENTIALS)
 	swift test $(TEST_FLAGS)
+
+## Build every product cadence-ios can use for the iOS Simulator, so
+## macOS-only code that slips into them fails here and not in cadence-ios.
+## CadenceServer pulls in CadenceLibrary. Needs a full Xcode with the iOS
+## platform installed.
+IOS_PRODUCTS := CadenceCore CadenceDesign CadenceRemote CadenceServer
+ios-check:
+	@for product in $(IOS_PRODUCTS); do \
+		echo "Building $$product for iOS"; \
+		xcodebuild -quiet -scheme $$product -destination 'generic/platform=iOS Simulator' \
+			-derivedDataPath .build/ios build || exit 1; \
+	done
 
 run: $(CREDENTIALS)
 	./Scripts/run-dev.sh
