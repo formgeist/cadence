@@ -12,6 +12,10 @@ public struct ServerIdentity: @unchecked Sendable {
     public var fingerprint: String { certificate.fingerprint }
 }
 
+// Making and storing the identity uses `SecIdentityCreateWithCertificate`,
+// which is macOS-only. Only the Mac serves its library over the network; on
+// iOS the server runs in process, with no listener and no certificate.
+#if os(macOS)
 /// Keeps the server's identity, making it the first time.
 ///
 /// The two halves are kept in two places, each where it belongs:
@@ -186,3 +190,5 @@ public struct ServerIdentityStore: Sendable {
         }
     }
 }
+
+#endif

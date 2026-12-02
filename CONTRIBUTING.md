@@ -13,6 +13,7 @@ not required and the project deliberately has no `.xcodeproj`.
 ```bash
 make run      # launch the app
 make test     # run every suite
+make ios-check  # build the products cadence-ios uses for the iOS Simulator (needs Xcode)
 make app      # assemble a signed, sandboxed Cadence.app
 make dmg      # package a release Cadence.app as a drag-to-install disk image
 ```

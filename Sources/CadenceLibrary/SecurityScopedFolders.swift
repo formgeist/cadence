@@ -95,9 +95,21 @@ public final class SecurityScopedFolders: @unchecked Sendable {
         LibraryScanner.normalize(url).path
     }
 
+    // macOS needs the security-scope option to keep access across launches.
+    // iOS has no such option: a plain bookmark of a URL the document picker
+    // returned keeps the grant, and resolving it gives a URL that is again
+    // opened with `startAccessingSecurityScopedResource()`.
+    #if os(macOS)
+    static let bookmarkOptions: URL.BookmarkCreationOptions = .withSecurityScope
+    static let resolutionOptions: URL.BookmarkResolutionOptions = .withSecurityScope
+    #else
+    static let bookmarkOptions: URL.BookmarkCreationOptions = []
+    static let resolutionOptions: URL.BookmarkResolutionOptions = []
+    #endif
+
     static func makeBookmark(for url: URL) throws -> Data {
         try url.bookmarkData(
-            options: .withSecurityScope,
+            options: bookmarkOptions,
             includingResourceValuesForKeys: nil,
             relativeTo: nil)
     }
@@ -142,7 +154,7 @@ public final class SecurityScopedFolders: @unchecked Sendable {
         var isStale = false
         guard let url = try? URL(
             resolvingBookmarkData: bookmark,
-            options: .withSecurityScope,
+            options: Self.resolutionOptions,
             relativeTo: nil,
             bookmarkDataIsStale: &isStale)
         else { return nil }
