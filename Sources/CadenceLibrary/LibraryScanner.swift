@@ -174,7 +174,7 @@ public actor LibraryScanner {
                     let fingerprint = FLACMetadataReader.fingerprint(for: url)
                     let unchanged = !force && fingerprint != nil && known[url] == fingerprint
                     group.addTask {
-                        var result = Self.process(url: url, unchanged: unchanged, reader: reader)
+                        var result = await Self.process(url: url, unchanged: unchanged, reader: reader)
                         if case .parsed(let track, let size, nil) = result.outcome,
                            let local = await self.localArtwork(in: url.deletingLastPathComponent()) {
                             result = FileResult(url: url, outcome: .parsed(track, size, local))
@@ -424,13 +424,13 @@ public actor LibraryScanner {
 
     private static func process(
         url: URL, unchanged: Bool, reader: (any MetadataReader)?
-    ) -> FileResult {
+    ) async -> FileResult {
         guard !unchanged else { return FileResult(url: url, outcome: .skipped) }
         guard let reader else {
             return FileResult(url: url, outcome: .failed("no reader for .\(url.pathExtension)"))
         }
         do {
-            let (track, artwork) = try reader.readTrackAndArtwork(at: url)
+            let (track, artwork) = try await reader.readTrackAndArtwork(at: url)
             let size = (try? FileManager.default.attributesOfItem(atPath: url.path))
                 .flatMap { ($0[.size] as? NSNumber)?.int64Value } ?? 0
             return FileResult(url: url, outcome: .parsed(track, size, artwork))
