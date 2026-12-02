@@ -23,6 +23,8 @@ enum WireID {
         uuid(from: wire, prefix: "pl-")
     }
 
+    static func playlistFolder(_ id: PlaylistFolder.ID) -> String { "pf-" + id.uuidString.lowercased() }
+
     static func catalog(_ id: Catalog.ID) -> String { "ca-" + id.uuidString.lowercased() }
 
     static func catalog(from wire: String) -> Catalog.ID? {
@@ -190,6 +192,21 @@ struct SongItem: Encodable, Sendable {
 
 struct Playlists: Encodable, Sendable {
     var playlist: [PlaylistItem]
+    /// Cadence's own: the Mac's sidebar folders, in the Mac's order. Other
+    /// clients ignore it and see the flat list the protocol describes.
+    var cadenceFolder: [PlaylistFolderItem]
+}
+
+/// A sidebar folder. Its playlists are the ones whose `cadenceFolderId` is
+/// its id; a folder may hold none.
+struct PlaylistFolderItem: Encodable, Sendable {
+    var id: String
+    var name: String
+
+    init(_ folder: PlaylistFolder) {
+        id = WireID.playlistFolder(folder.id)
+        name = folder.name
+    }
 }
 
 struct PlaylistItem: Encodable, Sendable {
@@ -203,6 +220,9 @@ struct PlaylistItem: Encodable, Sendable {
     var created: String?
     var changed: String?
     var coverArt: String?
+    /// Cadence's own: the sidebar folder the playlist is filed under, left
+    /// out at the top level.
+    var cadenceFolderId: String?
     /// Present on `getPlaylist`, absent in the list.
     var entry: [SongItem]?
 
@@ -216,6 +236,7 @@ struct PlaylistItem: Encodable, Sendable {
         created = playlist.updatedAt.map(Timestamp.string)
         changed = created
         coverArt = playlist.artworkID ?? songs?.compactMap(\.artworkID).first
+        cadenceFolderId = playlist.folderID.map(WireID.playlistFolder)
         entry = songs?.map { SongItem($0) }
     }
 }

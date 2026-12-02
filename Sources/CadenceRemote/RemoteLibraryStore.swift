@@ -20,9 +20,9 @@ import CadenceCore
 /// something only the user can fix. With nothing cached, the network error
 /// is thrown, since that is what the user needs to hear.
 ///
-/// **What is not shared.** Playlist folders, catalogs and custom artist
-/// images are kept on the Mac and are not part of the protocol, so they come
-/// back empty, as they do from a store that keeps none. Library size is not
+/// **What is not shared.** Catalogs and custom artist images are kept on
+/// the Mac and are not part of what this store reads, so they come back
+/// empty, as they do from a store that keeps none. Library size is not
 /// shared either and reads as zero.
 public actor RemoteLibraryStore: LibraryStore {
 
@@ -143,7 +143,10 @@ public actor RemoteLibraryStore: LibraryStore {
             var playlists: [Playlist] = []
             for summary in try await self.client.playlists(source: source) {
                 try Task.checkCancellation()
-                let full = try await self.client.playlist(id: summary.id, source: source)
+                var full = try await self.client.playlist(id: summary.id, source: source)
+                // The list's folder, which the Mac has checked against the
+                // folders it lists.
+                full.cadenceFolderId = summary.cadenceFolderId
                 if let playlist = Playlist(remote: full) { playlists.append(playlist) }
             }
             return playlists
@@ -157,7 +160,13 @@ public actor RemoteLibraryStore: LibraryStore {
         }
     }
 
-    public func playlistFolders() async throws -> [PlaylistFolder] { [] }
+    /// The Mac's sidebar folders, in its order. None from a Mac too old to
+    /// share them.
+    public func playlistFolders() async throws -> [PlaylistFolder] {
+        try await Self.fallingBack { source in
+            try await self.client.playlistList(source: source).folders.compactMap(PlaylistFolder.init(remote:))
+        }
+    }
 
     public func librarySize() async throws -> Int64 { 0 }
 

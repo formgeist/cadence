@@ -364,7 +364,9 @@ enum PlaylistMenu {
     /// A sidebar folder. Deleting it keeps its playlists, so unlike a
     /// playlist's Delete it goes straight through without a dialog.
     static func folder(_ folder: PlaylistFolder, model: AppModel) -> [MenuItem] {
-        [
+        // Another Mac's folders are changed on that Mac.
+        guard model.canEditLibrary else { return [] }
+        return [
             .action("Rename…", Symbol.rename) {
                 model.naming = .renameFolder(folder)
             },

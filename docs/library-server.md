@@ -504,6 +504,7 @@ to the wrong endpoint fails to parse instead of finding something else.
 | Album | `al-` and 32 hex characters | `StableID`, a digest of artist, title and year |
 | Artist | `ar-` and 32 hex characters | `StableID`, a digest of the album-artist name |
 | Playlist | `pl-` and a lowercase UUID | The playlist's stored id |
+| Playlist folder | `pf-` and a lowercase UUID | The folder's stored id |
 | Catalog | `ca-` and a lowercase UUID | The catalog's stored id |
 | Cover art | 64 hex characters | The artwork's content address |
 
@@ -543,8 +544,14 @@ a page at a time, as the protocol defines, which is how a client can mirror
 the library's metadata. A non-empty query returns at most 100 songs in total.
 
 **Playlists.** `getPlaylists` lists every playlist in the Mac's sidebar
-order. Sidebar folders have no counterpart in the protocol, so the list is
-flat. `getPlaylist` returns the songs in playlist order, with a song repeated
+order. Sidebar folders have no counterpart in the protocol, so the list
+stays flat for other clients, and Cadence adds its own fields beside it:
+`cadenceFolder`, the folders in the Mac's order (`id` is `pf-` and a lowercase
+UUID, plus `name`; a folder may be empty), and on each playlist
+`cadenceFolderId`, left out at the top level. A playlist whose folder is gone
+is listed at the top level, as the Mac's sidebar shows it. A Mac from before
+this sends neither, and a client then shows every playlist at the top level.
+`getPlaylist` returns the songs in playlist order, with a song repeated
 where the playlist repeats it. The Mac records when a playlist last changed
 and not when it was made, so `created` and `changed` both carry that date, and
 both are left out for a playlist older than the record. A playlist with no
@@ -801,8 +808,8 @@ too old to send it falls back to the song's artist. Playlists are fetched one
 at a time, since the list answer has no songs. Each read goes to the network
 first and to the metadata cache when the Mac is offline, unreachable or busy;
 with nothing cached, the network's error is thrown. Only the empty `search3`
-is cached, as it is the library listing. Playlist folders, catalogs, custom
-artist images and the library's size are not part of the protocol and read
+is cached, as it is the library listing. Playlist folders come from
+`getPlaylists`. Catalogs, custom artist images and the library's size are not part of the protocol and read
 as empty. Every write throws `RemoteError.readOnly` without asking the Mac.
 `RemoteArtworkStore` fetches covers by the id a track already holds and keeps
 each answer on disk under a digest of the id and size.
@@ -859,7 +866,8 @@ When the Mac answers again, the library loads again.
 
 **Changes on the other Mac.** `ping` answers with `cadenceLibraryRevision`, a
 number kept in the library database (`libraryRevision`, migration v16).
-Triggers on `track`, `playlist`, `playlistItem` and `likedTrack` move it on
+Triggers on `track`, `playlist`, `playlistItem` and `likedTrack` (and, from
+migration v18, `playlistFolder`) move it on
 every insert, update and delete, so the scanner, the app and agents all move
 it without each remembering to. Plays do not. While connected, the client
 pings every 30 seconds and whenever the app comes to the front;

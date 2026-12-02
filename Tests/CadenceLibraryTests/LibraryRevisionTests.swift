@@ -62,6 +62,23 @@ struct LibraryRevisionTests {
         }
     }
 
+    @Test("Folder edits move the revision, empty folders included")
+    func folders() async throws {
+        try await withStore { store in
+            var folder: PlaylistFolder?
+            let created = try await moves(store) { folder = try await store.createPlaylistFolder(named: "Moods") }
+            #expect(created)
+            let id = try #require(folder?.id)
+            let renamed = try await moves(store) { try await store.renamePlaylistFolder(id, to: "Calm") }
+            #expect(renamed)
+            let playlist = try await store.createPlaylist(named: "Evening")
+            let filed = try await moves(store) { try await store.movePlaylist(playlist.id, toFolder: id) }
+            #expect(filed)
+            let deleted = try await moves(store) { try await store.deletePlaylistFolder(id) }
+            #expect(deleted)
+        }
+    }
+
     @Test("Liking and unliking move the revision")
     func likes() async throws {
         try await withStore { store in

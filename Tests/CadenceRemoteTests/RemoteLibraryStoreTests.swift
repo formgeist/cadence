@@ -80,6 +80,30 @@ struct RemoteLibraryStoreTests {
         }
     }
 
+    @Test("Folders come in the Mac's order, with their playlists filed in them")
+    func folders() async throws {
+        try await withServer { server in
+            let moods = try await server.store.createPlaylistFolder(named: "Moods")
+            let empty = try await server.store.createPlaylistFolder(named: "Empty")
+            let calm = try await server.store.createPlaylist(named: "Calm")
+            let loose = try await server.store.createPlaylist(named: "Loose")
+            try await server.store.movePlaylist(calm.id, toFolder: moods.id)
+
+            let client = try await server.pair()
+            let store = RemoteLibraryStore(client: client)
+            #expect(try await store.playlistFolders() == [moods, empty])
+            let filed = Dictionary(uniqueKeysWithValues: try await store.playlists().map { ($0.id, $0.folderID) })
+            #expect(filed[calm.id] == .some(moods.id))
+            #expect(filed[loose.id] == .some(nil))
+
+            let list = try await client.playlistList()
+            #expect(list.folders.map(\.name) == ["Moods", "Empty"])
+            #expect(list.playlists(in: list.folders[0].id).map(\.name) == ["Calm"])
+            #expect(list.playlists(in: list.folders[1].id).isEmpty)
+            #expect(list.unfiled.map(\.name) == ["Loose"])
+        }
+    }
+
     @Test("Search answers with the listing's tracks")
     func search() async throws {
         try await withServer { server in

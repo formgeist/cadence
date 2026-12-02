@@ -81,8 +81,49 @@ public struct RemotePlaylist: Codable, Sendable, Equatable, Identifiable {
     public var created: String?
     public var changed: String?
     public var coverArt: String?
+    /// The id of the Mac's sidebar folder the playlist is filed under; nil
+    /// at the top level, and from a Mac too old to share folders.
+    public var cadenceFolderId: String?
     /// Present from `playlist(id:)`, absent in the list. In playlist order.
     public var entry: [RemoteSong]?
+}
+
+/// A folder in the Mac's sidebar. Its playlists are the ones whose
+/// `cadenceFolderId` is its id. Folders do not nest, and may be empty.
+public struct RemotePlaylistFolder: Codable, Sendable, Equatable, Identifiable {
+    public var id: String
+    public var name: String
+
+    public init(id: String, name: String) {
+        self.id = id
+        self.name = name
+    }
+}
+
+/// `getPlaylists`: every playlist, and the folders they are filed in.
+public struct RemotePlaylistList: Sendable, Equatable {
+    /// In the Mac's sidebar order, folders and top level together.
+    public var playlists: [RemotePlaylist]
+    /// In the Mac's order. Empty from a Mac too old to share folders.
+    public var folders: [RemotePlaylistFolder]
+
+    public init(playlists: [RemotePlaylist], folders: [RemotePlaylistFolder]) {
+        self.playlists = playlists
+        self.folders = folders
+    }
+
+    /// The playlists filed in `folder`, in the Mac's order.
+    public func playlists(in folder: RemotePlaylistFolder.ID) -> [RemotePlaylist] {
+        playlists.filter { $0.cadenceFolderId == folder }
+    }
+
+    /// The playlists in no folder the list knows, in the Mac's order. A
+    /// playlist naming a folder that is not listed counts as top level, as
+    /// the Mac's sidebar shows it.
+    public var unfiled: [RemotePlaylist] {
+        let known = Set(folders.map(\.id))
+        return playlists.filter { $0.cadenceFolderId.map { !known.contains($0) } ?? true }
+    }
 }
 
 public struct RemoteStarred: Decodable, Sendable, Equatable {
@@ -212,7 +253,10 @@ struct AnyKey: CodingKey {
 
 struct ArtistsPayload: Decodable { var index: [RemoteArtistIndex]? }
 struct AlbumListPayload: Decodable { var album: [RemoteAlbum]? }
-struct PlaylistsPayload: Decodable { var playlist: [RemotePlaylist]? }
+struct PlaylistsPayload: Decodable {
+    var playlist: [RemotePlaylist]?
+    var cadenceFolder: [RemotePlaylistFolder]?
+}
 struct GenresPayload: Decodable { var genre: [RemoteGenre]? }
 struct CatalogsPayload: Decodable { var catalog: [RemoteCatalog]? }
 
