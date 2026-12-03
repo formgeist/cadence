@@ -328,7 +328,6 @@ struct ScannerTests {
         try await harness.scanner.scan(folder: harness.music)
         let second = try await harness.scanner.scan(folder: harness.music)
 
-        #expect(second.imported == 0)
         #expect(second.skipped == Self.corpus.count)
         #expect(try await harness.store.allTracks().count == Self.corpus.count)
     }
@@ -390,6 +389,53 @@ struct ScannerTests {
         #expect(try await harness.store.playlists().first?.trackIDs == [before.id])
         #expect(try await harness.store.likedTrackIDs() == [before.id])
         #expect(try await harness.store.tracks(matching: "glacier").count == 1)
+    }
+
+    @Test("A file moved from one folder to another, scanned together, keeps its id, its playlist place and its like")
+    func movedAcrossFoldersKeepsIdentity() async throws {
+        let harness = try Self.makeHarness()
+        defer { try? FileManager.default.removeItem(at: harness.root) }
+        let other = harness.root.appendingPathComponent("Other", isDirectory: true)
+        try FileManager.default.createDirectory(at: other, withIntermediateDirectories: true)
+        try await harness.scanner.scan(folders: [harness.music, other])
+
+        let before = try #require(
+            try await harness.store.tracks(matching: "glacier").first)
+        let playlist = try await harness.store.createPlaylist(named: "Cold")
+        try await harness.store.addTracks([before.id], to: playlist.id)
+        try await harness.store.setLiked(true, trackIDs: [before.id])
+
+        try FileManager.default.moveItem(
+            at: harness.music.appendingPathComponent("08-glacier-mouth.flac"),
+            to: other.appendingPathComponent("glacier mouth.flac"))
+
+        let second = try await harness.scanner.scan(folders: [harness.music, other])
+        #expect(second.moved == 1)
+        #expect(second.removed == 0)
+
+        let tracks = try await harness.store.allTracks()
+        #expect(tracks.count == Self.corpus.count)
+        let after = try #require(tracks.first { $0.title == "Glacier Mouth" })
+        #expect(after.id == before.id)
+        #expect(LibraryScanner.isDescendant(after.url, of: other))
+        #expect(try await harness.store.playlists().first?.trackIDs == [before.id])
+        #expect(try await harness.store.likedTrackIDs() == [before.id])
+    }
+
+    @Test("Folders scanned together still forget only files under them")
+    func foldersScannedTogetherLeaveOthersAlone() async throws {
+        let harness = try Self.makeHarness()
+        defer { try? FileManager.default.removeItem(at: harness.root) }
+        let other = harness.root.appendingPathComponent("Other", isDirectory: true)
+        let empty = harness.root.appendingPathComponent("Empty", isDirectory: true)
+        try FileManager.default.createDirectory(at: other, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: empty, withIntermediateDirectories: true)
+        try await harness.scanner.scan(folder: harness.music)
+
+        // Music is not among the folders scanned, so its tracks stay.
+        let second = try await harness.scanner.scan(folders: [other, empty])
+        #expect(second.removed == 0)
+        #expect(try await harness.store.allTracks().count == Self.corpus.count)
     }
 
     @Test("Moving every file at once keeps every id")

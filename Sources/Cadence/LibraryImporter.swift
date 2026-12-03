@@ -130,7 +130,10 @@ final class LibraryImporter {
 
     // MARK: - Importing
 
-    /// Scans `folders` in turn. Completion runs after the library has been
+    /// Scans `folders` together, in one pass, so a file moved from one to
+    /// another keeps its id, its playlist places and its like. Scanned in
+    /// turn, the first folder's scan would remove it before the second found
+    /// it at its new path. Completion runs after the library has been
     /// written, so the caller can reload from the store.
     ///
     /// `userInitiated` is off for the automatic scans — the launch catch-up and
@@ -148,25 +151,21 @@ final class LibraryImporter {
         task = Task {
             var combined = LibraryScanner.Summary()
 
-            for url in urls {
-                do {
-                    let summary = try await scanner.scan(folder: url, force: force) { update in
-                        Task { @MainActor in self.progress = update }
-                    }
-                    combined.imported += summary.imported
-                    combined.skipped += summary.skipped
-                    combined.failed += summary.failed
-                    combined.removed += summary.removed
-                    combined.moved += summary.moved
-                    combined.failures += summary.failures
-                    self.recordScanned(url)
-                    self.recordFailures(summary.failures, for: url)
-                } catch is CancellationError {
-                    break
-                } catch {
-                    self.errorMessage = error.localizedDescription
-                    break
+            do {
+                combined = try await scanner.scan(folders: urls, force: force) { update in
+                    Task { @MainActor in self.progress = update }
                 }
+                for url in urls {
+                    self.recordScanned(url)
+                    // Each folder keeps its own failure list, as before.
+                    let failures = combined.failures.filter {
+                        LibraryScanner.isDescendant(URL(fileURLWithPath: $0.path), of: url)
+                    }
+                    self.recordFailures(failures, for: url)
+                }
+            } catch is CancellationError {
+            } catch {
+                self.errorMessage = error.localizedDescription
             }
 
             // Best-effort and once per import rather than per folder: a
