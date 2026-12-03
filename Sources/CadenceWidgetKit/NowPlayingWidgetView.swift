@@ -260,21 +260,28 @@ public struct NowPlayingWidgetView<Toggle: AppIntent, Next: AppIntent, Previous:
 
     @ViewBuilder private var background: some View {
         let scrim = CoverTone.scrim(forLuminance: entry.cover == nil ? nil : snapshot?.coverLuminance)
+        // Every cover layer is blurred `opaque` (a blur otherwise fades to
+        // transparent at its own edges) and enlarged past the widget, so no
+        // edge of the artwork shows as a rectangle inside the frame. The sharp
+        // cover is enlarged a little too: many covers carry a thin border or a
+        // dark vignette at the very edge.
         ZStack {
             Color(red: 0.055, green: 0.055, blue: 0.067)
             if family == .systemMedium {
                 coverImage
                     .aspectRatio(contentMode: .fill)
-                    .blur(radius: 26)
-                    .scaleEffect(1.3)
+                    .blur(radius: 26, opaque: true)
+                    .scaleEffect(1.5)
                     .opacity(0.9)
                 Color(red: 0.055, green: 0.055, blue: 0.067).opacity(0.45)
             } else {
-                coverImage.aspectRatio(contentMode: .fill)
                 coverImage
                     .aspectRatio(contentMode: .fill)
-                    .blur(radius: 20)
-                    .scaleEffect(1.15)
+                    .scaleEffect(1.08)
+                coverImage
+                    .aspectRatio(contentMode: .fill)
+                    .blur(radius: 20, opaque: true)
+                    .scaleEffect(1.3)
                     .mask(LinearGradient(stops: [
                         .init(color: .clear, location: scrim.fadeStart),
                         .init(color: .black, location: min(1, scrim.fadeStart + 0.34)),
@@ -290,6 +297,7 @@ public struct NowPlayingWidgetView<Toggle: AppIntent, Next: AppIntent, Previous:
                 }
             }
         }
+        .clipped()
     }
 }
 
