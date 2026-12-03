@@ -15,11 +15,13 @@ import CadenceLibrary
 
 /// The ids that go on the wire. Each kind has a prefix, so an id handed to
 /// the wrong endpoint fails to parse instead of finding something else.
-enum WireID {
-    static func song(_ id: Track.ID) -> String { "tr-" + id.uuidString.lowercased() }
-    static func playlist(_ id: Playlist.ID) -> String { "pl-" + id.uuidString.lowercased() }
+/// Package-wide so `LocalLibrary` can turn the ids its screens show back
+/// into the store's when the library on a phone is edited.
+package enum WireID {
+    package static func song(_ id: Track.ID) -> String { "tr-" + id.uuidString.lowercased() }
+    package static func playlist(_ id: Playlist.ID) -> String { "pl-" + id.uuidString.lowercased() }
 
-    static func playlist(from wire: String) -> Playlist.ID? {
+    package static func playlist(from wire: String) -> Playlist.ID? {
         uuid(from: wire, prefix: "pl-")
     }
 
@@ -34,7 +36,7 @@ enum WireID {
     /// The track a song id names, or nil for anything that is not one. The
     /// id is parsed into a UUID before it goes near the store, so only a
     /// well-formed id ever becomes a query argument.
-    static func track(from wire: String) -> Track.ID? {
+    package static func track(from wire: String) -> Track.ID? {
         uuid(from: wire, prefix: "tr-")
     }
 
