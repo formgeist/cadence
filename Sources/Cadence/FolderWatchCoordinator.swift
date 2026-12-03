@@ -5,9 +5,13 @@ import CadenceLibrary
 /// folder is forgotten — PLAN.md §6.
 ///
 /// A burst of FSEvents (a large copy, a tag editor rewriting an album) is
-/// debounced per folder — cancel-and-restart a `Task`, the idiom
+/// debounced — cancel-and-restart a `Task`, the idiom
 /// `AppModel.scheduleSearch()` already uses — so it collapses to one
 /// `importer.importFolders` call after things go quiet, not one per event.
+/// The debounce is shared by all folders, and every folder that changed in
+/// the meantime is scanned in that one call: a file moved from one watched
+/// folder to another changes both, and only a scan that sees both folders
+/// recognises the move and keeps the track's id, likes and playlist places.
 ///
 /// Rescans go through `LibraryImporter.importFolders(_:onFinish:)` rather than
 /// the scanner directly, which gets progress tracking, `lastScanned`
@@ -23,8 +27,9 @@ final class FolderWatchCoordinator {
     private let defaults: UserDefaults
 
     private var streams: [String: FolderEventStream] = [:]
-    private var debounceTasks: [String: Task<Void, Never>] = [:]
-    private var pendingEventIDs: [String: FolderEventStream.EventID] = [:]
+    private var debounceTask: Task<Void, Never>?
+    /// Folders with events not yet scanned, and the latest event id for each.
+    private var pending: [String: (url: URL, eventID: FolderEventStream.EventID)] = [:]
     private var lastEventIDs: [String: FolderEventStream.EventID]
 
     private static let lastEventIDKey = "CadenceFolderEventIDs"
@@ -41,7 +46,7 @@ final class FolderWatchCoordinator {
     }
 
     deinit {
-        for task in debounceTasks.values { task.cancel() }
+        debounceTask?.cancel()
     }
 
     func folderAdded(_ url: URL) { startWatching(url) }
@@ -50,9 +55,7 @@ final class FolderWatchCoordinator {
         let key = Self.key(for: url)
         streams[key]?.stop()
         streams[key] = nil
-        debounceTasks[key]?.cancel()
-        debounceTasks[key] = nil
-        pendingEventIDs[key] = nil
+        pending[key] = nil
         lastEventIDs[key] = nil
         defaults.set(lastEventIDs, forKey: Self.lastEventIDKey)
     }
@@ -72,20 +75,28 @@ final class FolderWatchCoordinator {
     }
 
     private func scheduleRescan(key: String, url: URL, eventID: FolderEventStream.EventID) {
-        pendingEventIDs[key] = eventID
-        debounceTasks[key]?.cancel()
-        debounceTasks[key] = Task { [weak self] in
+        pending[key] = (url, eventID)
+        debounceTask?.cancel()
+        debounceTask = Task { [weak self] in
             try? await Task.sleep(for: Self.debounceDelay)
             guard !Task.isCancelled else { return }
-            self?.rescan(key: key, url: url)
+            self?.rescanPending()
         }
     }
 
-    private func rescan(key: String, url: URL) {
-        let eventID = pendingEventIDs[key]
-        importer.importFolders([url], userInitiated: false) { [weak self] in
-            guard let self, let eventID else { return }
-            self.lastEventIDs[key] = eventID
+    /// Scans every folder with events in one pass. A folder's event id is
+    /// saved, and the folder leaves `pending`, only once its scan finishes;
+    /// one that gained events during the scan stays for the next round.
+    private func rescanPending() {
+        let batch = pending
+        guard !batch.isEmpty else { return }
+        let urls = batch.keys.sorted().compactMap { batch[$0]?.url }
+        importer.importFolders(urls, userInitiated: false) { [weak self] in
+            guard let self else { return }
+            for (key, entry) in batch {
+                self.lastEventIDs[key] = entry.eventID
+                if self.pending[key]?.eventID == entry.eventID { self.pending[key] = nil }
+            }
             self.defaults.set(self.lastEventIDs, forKey: Self.lastEventIDKey)
         }
     }
