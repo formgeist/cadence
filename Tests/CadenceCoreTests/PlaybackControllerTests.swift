@@ -772,6 +772,24 @@ struct ReplayGainTests {
         controller.replayGainMode = .track
         #expect(controller.gain(for: makeTrack("A", gain: 12)) == 1.0)
     }
+
+    @Test("An untagged file takes the untagged gain while ReplayGain is on")
+    func untaggedGainApplies() {
+        let controller = PlaybackController(engine: SpyEngine())
+        controller.replayGainMode = .album
+        controller.untaggedGain = -6
+        #expect(abs(controller.gain(for: makeTrack("A")) - pow(10.0, -6.0 / 20.0)) < 0.0001)
+        // A tagged file keeps its own gain.
+        #expect(abs(controller.gain(for: makeTrack("B", gain: -3)) - pow(10.0, -4.0 / 20.0)) < 0.0001)
+    }
+
+    @Test("Off ignores the untagged gain too")
+    func untaggedGainOff() {
+        let controller = PlaybackController(engine: SpyEngine())
+        controller.replayGainMode = .off
+        controller.untaggedGain = -6
+        #expect(controller.gain(for: makeTrack("A")) == 1.0)
+    }
 }
 
 @MainActor

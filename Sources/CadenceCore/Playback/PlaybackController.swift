@@ -30,6 +30,14 @@ public final class PlaybackController {
         }
     }
 
+    /// Decibels applied to a track with no ReplayGain tags while ReplayGain
+    /// is on, so an untagged loud master doesn't play far above its tagged
+    /// neighbours, or clip on the way out. 0 leaves untagged tracks alone.
+    /// Not saved: the app sets it.
+    public var untaggedGain: Double = 0 {
+        didSet { applyGainToCurrent() }
+    }
+
     /// Follow each file's sample rate on the output device — see #34. Off by
     /// default: reconfiguring someone's DAC unasked is not a reasonable
     /// default. A transition that has to change the rate is not gapless, since
@@ -669,7 +677,9 @@ public final class PlaybackController {
         case .track: track.replayGain?.trackGain ?? track.replayGain?.albumGain
         case .album: track.replayGain?.albumGain ?? track.replayGain?.trackGain
         }
-        guard let decibels else { return 1.0 }
+        guard let decibels = decibels ?? (replayGainMode == .off ? nil : untaggedGain) else {
+            return 1.0
+        }
         return min(pow(10, decibels / 20), 1.0)
     }
 

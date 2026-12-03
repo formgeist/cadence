@@ -78,7 +78,21 @@ extension Track {
             duration: TimeInterval(song.duration ?? 0),
             format: AudioFormat(remote: song),
             artworkID: song.coverArt,
+            replayGain: song.replayGain.flatMap(ReplayGain.init(remote:)),
             dateAdded: song.created.flatMap(RemoteIDs.date) ?? .distantPast)
+    }
+}
+
+extension ReplayGain {
+    /// The song's gains, nil when it carries neither a track nor an album
+    /// gain. A server's `baseGain` is added to each, as OpenSubsonic asks.
+    public init?(remote gain: RemoteReplayGain) {
+        guard gain.trackGain != nil || gain.albumGain != nil else { return nil }
+        let base = gain.baseGain ?? 0
+        self.init(trackGain: gain.trackGain.map { $0 + base },
+                  trackPeak: gain.trackPeak,
+                  albumGain: gain.albumGain.map { $0 + base },
+                  albumPeak: gain.albumPeak)
     }
 }
 
