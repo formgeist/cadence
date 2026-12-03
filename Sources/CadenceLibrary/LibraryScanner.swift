@@ -130,16 +130,32 @@ public actor LibraryScanner {
         keepingMissing: Set<URL> = [],
         onProgress: (@Sendable (Progress) -> Void)? = nil
     ) async throws -> Summary {
+        try await scan(folders: [folder], force: force, removingMissing: removingMissing,
+                       keepingMissing: keepingMissing, onProgress: onProgress)
+    }
 
-        // Normalise the root the same way the enumerator normalises what it
+    /// Scans several folders as one, so a file moved from one of them to
+    /// another keeps its id, its playlist places and its like. Scanned one
+    /// at a time, the first scan would see the file gone and remove it
+    /// before the second found it under its new path.
+    @discardableResult
+    public func scan(
+        folders: [URL],
+        force: Bool = false,
+        removingMissing: Bool = true,
+        keepingMissing: Set<URL> = [],
+        onProgress: (@Sendable (Progress) -> Void)? = nil
+    ) async throws -> Summary {
+
+        // Normalise the roots the same way the enumerator normalises what it
         // finds, or the two can never be compared. `resolvingSymlinksInPath`
         // rewrites /private/tmp to /tmp, so a caller passing either form must
         // end up at the same place.
-        let root = Self.normalize(folder)
+        let roots = folders.map(Self.normalize)
         // Local covers can change between scans (a user drops one in after the
         // fact), so nothing from a previous run should linger.
         localArtworkCache.removeAll()
-        let files = Self.audioFiles(in: root, extensions: router.supportedExtensions)
+        let files = roots.flatMap { Self.audioFiles(in: $0, extensions: router.supportedExtensions) }
         var progress = Progress(found: files.count, processed: 0, imported: 0,
                                 skipped: 0, failed: 0, removed: 0, currentFile: nil)
         onProgress?(progress)
@@ -147,17 +163,19 @@ public actor LibraryScanner {
         let known = try await store.fingerprints()
         var failures: [ScanFailure] = []
 
-        // Files the library knows under this folder that are no longer there.
-        // Worked out before anything is read, because some of them have not
-        // left: they moved, and a file found at a new path further down may be
-        // one of these. Only forget files under the folder just scanned —
-        // another watched folder being offline must not empty the library.
+        // Files the library knows under these folders that are no longer
+        // there. Worked out before anything is read, because some of them have
+        // not left: they moved, and a file found at a new path further down,
+        // in any of the folders, may be one of these. Only forget files under
+        // the folders just scanned — another watched folder being offline
+        // must not empty the library.
         var gone: Set<URL> = []
         if removingMissing {
             let onDisk = Set(files)
-            gone = Set(known.keys.filter {
-                Self.isDescendant($0, of: root) && !onDisk.contains($0)
-                    && !keepingMissing.contains($0)
+            gone = Set(known.keys.filter { url in
+                roots.contains { Self.isDescendant(url, of: $0) }
+                    && !onDisk.contains(url)
+                    && !keepingMissing.contains(url)
             })
         }
         var moves = try await MoveMatcher(gone: gone, known: known, store: store)
@@ -250,7 +268,9 @@ public actor LibraryScanner {
         // out from the library as it now stands. Runs on every scan, not just
         // a forced one: no audio file changes when a picture is dropped in.
         try Task.checkCancellation()
-        try await refreshFolderArtistImages(under: root)
+        for root in roots {
+            try await refreshFolderArtistImages(under: root)
+        }
 
         progress.currentFile = nil
         onProgress?(progress)

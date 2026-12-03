@@ -134,7 +134,8 @@ public final class LocalLibrary: Sendable {
     /// Unchanged files are skipped by their size and date, so a scan of a
     /// library that has not changed is cheap: the app runs one at launch and
     /// on each return to the foreground. Files that have gone are removed,
-    /// and files that moved within a folder keep their ids. A file iCloud has
+    /// and files that moved, within a folder or from one to another, keep
+    /// their ids. A file iCloud has
     /// swapped for a placeholder is kept, and its download started.
     public func scan(force: Bool = false,
                      onProgress: (@Sendable (LibraryScanner.Progress) -> Void)? = nil)
@@ -146,21 +147,15 @@ public final class LocalLibrary: Sendable {
                                             moved: 0, failures: []),
             unplayable: 0, waitingForDownload: 0,
             unavailableFolders: folders.filter { !$0.isAvailable }.count)
-        for root in roots {
-            let placeholders = Self.placeholders(in: root)
-            result.waitingForDownload += placeholders.count
-            let summary = try await scanner.scan(
-                folder: root, force: force,
-                keepingMissing: placeholders,
-                onProgress: onProgress)
-            result.summary.imported += summary.imported
-            result.summary.skipped += summary.skipped
-            result.summary.failed += summary.failed
-            result.summary.removed += summary.removed
-            result.summary.moved += summary.moved
-            result.summary.failures += summary.failures
-            result.unplayable += Self.countUnplayable(in: root)
-        }
+        let placeholders = roots.reduce(into: Set<URL>()) { $0.formUnion(Self.placeholders(in: $1)) }
+        result.waitingForDownload = placeholders.count
+        // All the folders in one scan, so a file moved from one to another
+        // is recognised as moved rather than removed and added.
+        result.summary = try await scanner.scan(
+            folders: roots, force: force,
+            keepingMissing: placeholders,
+            onProgress: onProgress)
+        result.unplayable = roots.reduce(0) { $0 + Self.countUnplayable(in: $1) }
         return result
     }
 
