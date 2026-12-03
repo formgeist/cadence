@@ -48,7 +48,9 @@ public actor RemoteConnection {
     private var observers: [UUID: AsyncStream<State>.Continuation] = [:]
 
     /// A pending wait, and what ends it early.
-    private var wake: (token: UUID, continuation: CheckedContinuation<Void, Never>)?
+    private var wake: (token: UUID, continuation: AsyncStream<Void>.Continuation)?
+    /// The try under way, cancelled when the network goes.
+    private var attempt: Task<RemoteLibraryClient.ServerInfo, any Error>?
     private var retryRequested = false
 
     /// Watches the device's network itself.
@@ -92,6 +94,7 @@ public actor RemoteConnection {
 
     public func stop() {
         runner?.cancel()
+        attempt?.cancel()
         watcher?.cancel()
         runner = nil
         watcher = nil
@@ -129,16 +132,26 @@ public actor RemoteConnection {
             }
             set(.connecting)
             retryRequested = false
+            // A task of its own, so losing the network ends the try at once
+            // instead of when the request times out.
+            let attempt = Task { [connect] in try await connect() }
+            self.attempt = attempt
             do {
-                let info = try await connect()
+                let info = try await attempt.value
+                self.attempt = nil
                 guard !Task.isCancelled else { return }
                 set(.connected(info))
                 delay = firstDelay
                 // Connected until the app says otherwise, or the network
                 // changes under it.
                 await waitForEvent(timeout: nil)
-            } catch let error as RemoteError {
+            } catch {
+                self.attempt = nil
+                // Cancelled by `stop()`.
                 guard !Task.isCancelled else { return }
+                // The network went during the try: offline, not unanswered.
+                guard networkUp else { continue }
+                let error = error as? RemoteError ?? .unreachable
                 switch error {
                 case .offline:
                     // The system's view of the network can lag the path
@@ -158,9 +171,6 @@ public actor RemoteConnection {
                     await waitForEvent(timeout: delay)
                     delay = min(delay * 2, maximumDelay)
                 }
-            } catch {
-                // Cancellation, from `stop()`.
-                return
             }
         }
     }
@@ -171,6 +181,7 @@ public actor RemoteConnection {
         // A new network is a reason to try again whatever the last try said,
         // but not to disturb a connection that is working.
         if changed {
+            if !up { attempt?.cancel() }
             if case .connected = state, up { return }
             if case .needsAttention = state { return }
             endWait()
@@ -178,9 +189,17 @@ public actor RemoteConnection {
     }
 
     /// Waits for `timeout` seconds, or until an event ends the wait, or for
-    /// ever when `timeout` is nil and nothing happens.
+    /// ever when `timeout` is nil and nothing happens. Ends at once when
+    /// the task is cancelled.
+    ///
+    /// A stream rather than a continuation: the continuation's closure is
+    /// checked at run time for running on this actor, and on iOS 27 that
+    /// check failed here and stopped the app.
     private func waitForEvent(timeout: TimeInterval?) async {
         let token = UUID()
+        let (events, continuation) = AsyncStream<Void>.makeStream()
+        endWait()
+        wake = (token, continuation)
         if let timeout {
             let sleep = sleep
             Task {
@@ -188,14 +207,8 @@ public actor RemoteConnection {
                 self.endWait(token)
             }
         }
-        await withTaskCancellationHandler {
-            await withCheckedContinuation { continuation in
-                if Task.isCancelled { continuation.resume(); return }
-                wake = (token, continuation)
-            }
-        } onCancel: {
-            Task { await self.endWait() }
-        }
+        for await _ in events { break }
+        endWait(token)
     }
 
     /// Ends the current wait, or only the one with `token` when given, so
@@ -203,7 +216,7 @@ public actor RemoteConnection {
     private func endWait(_ token: UUID? = nil) {
         guard let wake, token == nil || wake.token == token else { return }
         self.wake = nil
-        wake.continuation.resume()
+        wake.continuation.finish()
     }
 
     private func set(_ new: State) {

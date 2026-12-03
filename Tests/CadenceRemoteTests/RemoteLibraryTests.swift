@@ -1064,6 +1064,33 @@ struct RemoteConnectionTests {
         await connection.stop()
     }
 
+    @Test("Losing the network ends a try under way at once")
+    func offlineDuringTry() async throws {
+        let calls = Delays()
+        let (network, networkInput) = AsyncStream<Bool>.makeStream()
+        // A Mac that never answers: only cancelling the try ends it.
+        let connection = RemoteConnection(connect: {
+            await calls.record(0)
+            try await Task.sleep(for: .seconds(60))
+            return info
+        }, network: network, sleep: { _ in try await Task.sleep(for: .seconds(60)) })
+        await connection.start()
+        _ = await reach(connection) { $0 == .connecting }
+
+        networkInput.yield(false)
+        _ = await reach(connection) { $0 == .offline }
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(await connection.state == .offline)
+
+        // Back online, it tries again at once.
+        networkInput.yield(true)
+        _ = await reach(connection) { $0 == .connecting }
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(await calls.values.count == 2)
+        await connection.stop()
+        #expect(await connection.state == .idle)
+    }
+
     @Test("A lost connection reported by a request reconnects; other errors do not")
     func lost() async throws {
         let script = Script([.success(info)])
