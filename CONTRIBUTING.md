@@ -23,6 +23,15 @@ but not the Command Line Tools SDK — the Makefile passes the linker the path t
 `lib_TestingInterop.dylib` so `swift test` works anyway. Run tests through
 `make test`, not `swift test` directly, or the link will fail.
 
+The desktop widget (`CadenceWidget`, packed into the app by `make app`) needs
+two things the Command Line Tools alone do not give it. Its buttons need App
+Intents metadata, which `make app` makes with Xcode's
+`appintentsmetadataprocessor`; without Xcode the widget shows but its buttons
+do nothing. And it reads what is playing from an App Group named after the
+signing team, so a build signed ad-hoc or with the self-signed certificate
+below shows the widget empty. An Apple Development certificate gives it both
+the team and the data.
+
 Some behaviour only exists with a real bundle identity — Now Playing, media
 keys, the app sandbox, security-scoped bookmarks, window restoration. Verify
 those with `make app` and the assembled bundle, not `make run`.

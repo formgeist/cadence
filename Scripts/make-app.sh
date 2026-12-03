@@ -19,6 +19,10 @@ CONFIG="${CONFIG:-debug}"
 APP="${APP:-build/Cadence.app}"
 BUNDLE_ID="${BUNDLE_ID:-com.formgeist.cadence}"
 VERSION="${VERSION:-0.1.0}"
+# The build number. Every build gets a new one: chronod keeps a widget
+# extension's descriptors and rendered snapshots per version, and goes on
+# showing the old widget after a rebuild that keeps the same number.
+BUILD="${BUILD:-$(date +%Y%m%d.%H%M%S)}"
 ICONSET="${ICONSET:-Icon/AppIcon.iconset}"
 # Set SIGN_IDENTITY to a Developer ID for distribution, and TEAM_ID alongside it
 # so the keychain access group can be team-prefixed.
@@ -34,10 +38,39 @@ if [ -z "${SIGN_IDENTITY:-}" ]; then
 fi
 TEAM_ID="${TEAM_ID:-}"
 
+# The App Group the app shares with its widget. macOS accepts a group named
+# after the signing team without a provisioning profile, so it needs a
+# certificate with a team (Apple Development or Developer ID); a self-signed
+# or ad-hoc build has none, and its widget shows its empty state. The team is
+# read from a throwaway signature rather than asked for, so it is always the
+# one the build is actually signed with.
+SIGNING_TEAM=""
+if [ "$SIGN_IDENTITY" != "-" ]; then
+    mkdir -p build
+    PROBE=build/.team-probe
+    cp /usr/bin/true "$PROBE"
+    if codesign --force --sign "$SIGN_IDENTITY" --timestamp=none "$PROBE" 2>/dev/null; then
+        SIGNING_TEAM=$(codesign -dvv "$PROBE" 2>&1 | sed -n 's/^TeamIdentifier=//p')
+        [ "$SIGNING_TEAM" = "not set" ] && SIGNING_TEAM=""
+    fi
+    rm -f "$PROBE"
+fi
+APP_GROUP=""
+GROUP_KEY=""
+GROUP_ENTITLEMENT=""
+if [ -n "$SIGNING_TEAM" ]; then
+    APP_GROUP="$SIGNING_TEAM.$BUNDLE_ID"
+    GROUP_KEY="<key>CadenceAppGroup</key>              <string>$APP_GROUP</string>"
+    GROUP_ENTITLEMENT="<key>com.apple.security.application-groups</key> <array><string>$APP_GROUP</string></array>"
+else
+    echo "No team in the signature: the widget will have no App Group and stay empty." >&2
+fi
+
 # Build first, every time. --show-bin-path alone only reports where the binary
 # would be, so a stale one left there by an older checkout was bundled as if it
 # were current. SwiftPM's build is incremental; an up-to-date tree costs seconds.
 swift build -c "$CONFIG" --product Cadence
+swift build -c "$CONFIG" --product CadenceWidget
 BUILT=$(swift build -c "$CONFIG" --show-bin-path)
 BINARY="$BUILT/Cadence"
 
@@ -97,10 +130,11 @@ cat > "$APP/Contents/Info.plist" <<PLIST
     $ICON_KEY
     <key>CFBundlePackageType</key>           <string>APPL</string>
     <key>CFBundleShortVersionString</key>    <string>$VERSION</string>
-    <key>CFBundleVersion</key>               <string>$VERSION</string>
+    <key>CFBundleVersion</key>               <string>$BUILD</string>
     <key>LSMinimumSystemVersion</key>        <string>14.0</string>
     <key>NSHighResolutionCapable</key>       <true/>
     <key>NSSupportsAutomaticTermination</key><true/>
+    $GROUP_KEY
     <key>LSApplicationCategoryType</key>     <string>public.app-category.music</string>
 
     <!-- Library sharing. macOS asks before an app uses the local network,
@@ -202,6 +236,7 @@ ENTITLEMENTS
         # without it and uses the app's own default access group, which is all
         # a single app needs. `swift run` is unaffected — it uses the login
         # keychain. See KeychainStore, and issue #8 for the signed build.
+        if [ -n "$GROUP_ENTITLEMENT" ]; then printf '    %s\n' "$GROUP_ENTITLEMENT"; fi
         if [ -n "$TEAM_ID" ]; then
             printf '    <key>keychain-access-groups</key>\n'
             printf '    <array><string>%s.%s</string></array>\n' "$TEAM_ID" "$BUNDLE_ID"
@@ -217,10 +252,92 @@ else
     ENTITLEMENT_ARGS=()
 fi
 
+# The widget extension. Xcode would make this a target; here it is a SwiftPM
+# executable wrapped in the .appex shape by hand. Its bundle id must start with
+# the app's, and it must be sandboxed whatever SANDBOX says: macOS refuses to
+# load a widget extension that is not.
+WIDGET="$APP/Contents/PlugIns/CadenceWidget.appex"
+mkdir -p "$WIDGET/Contents/MacOS"
+cp "$BUILT/CadenceWidget" "$WIDGET/Contents/MacOS/CadenceWidget"
+# The faces the widget draws with. FontLoader finds the bundle in the
+# extension's own Resources.
+mkdir -p "$WIDGET/Contents/Resources"
+cp -R "$BUILT/Cadence_CadenceDesign.bundle" "$WIDGET/Contents/Resources/"
+cat > "$WIDGET/Contents/Info.plist" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleName</key>                  <string>CadenceWidget</string>
+    <key>CFBundleDisplayName</key>           <string>Cadence</string>
+    <key>CFBundleIdentifier</key>            <string>$BUNDLE_ID.widget</string>
+    <key>CFBundleExecutable</key>            <string>CadenceWidget</string>
+    <key>CFBundlePackageType</key>           <string>XPC!</string>
+    <key>CFBundleInfoDictionaryVersion</key> <string>6.0</string>
+    <key>CFBundleShortVersionString</key>    <string>$VERSION</string>
+    <key>CFBundleVersion</key>               <string>$BUILD</string>
+    <key>CFBundleSupportedPlatforms</key>    <array><string>MacOSX</string></array>
+    <key>LSMinimumSystemVersion</key>        <string>14.0</string>
+    $GROUP_KEY
+    <key>NSExtension</key>
+    <dict>
+        <key>NSExtensionPointIdentifier</key> <string>com.apple.widgetkit-extension</string>
+    </dict>
+</dict>
+</plist>
+PLIST
+plutil -lint "$WIDGET/Contents/Info.plist" > /dev/null
+
+# The App Intents metadata the widget's buttons need. Xcode runs this step
+# itself; without it, a click is refused ("Missing: <bundle>:<Intent>" from
+# linkd) and nothing happens. SwiftPM's build already writes the compiler's
+# constant values for the intents; Xcode's metadata processor turns them into
+# Metadata.appintents inside the extension. Needs a full Xcode.
+if PROCESSOR=$(xcrun -f appintentsmetadataprocessor 2>/dev/null); then
+    # The newest is the one this build just wrote (Debug or Release).
+    CONSTS=$(ls -t .build/out/Intermediates.noindex/*/*/CadenceWidget-p.build/Objects-normal/*/CadenceWidget.swiftconstvalues 2>/dev/null | head -1)
+    if [ -n "$CONSTS" ]; then
+        LISTS=$(mktemp -d)
+        cp "$(dirname "$CONSTS")/CadenceWidget.SwiftFileList" "$LISTS/sources"
+        echo "$PWD/$CONSTS" > "$LISTS/consts"
+        : > "$LISTS/metadata"
+        "$PROCESSOR" --force --quiet-warnings \
+            --output "$WIDGET/Contents/Resources" \
+            --toolchain-dir "$(dirname "$(dirname "$(dirname "$PROCESSOR")")")" \
+            --module-name CadenceWidget \
+            --sdk-root "$(xcrun --sdk macosx --show-sdk-path)" \
+            --xcode-version "$(xcodebuild -version | sed -n 's/Build version //p')" \
+            --platform-family macOS --deployment-target 14.0 \
+            --target-triple "$(uname -m)-apple-macos14.0" \
+            --source-file-list "$LISTS/sources" \
+            --swift-const-vals-list "$LISTS/consts" \
+            --metadata-file-list "$LISTS/metadata" \
+            --binary-file "$WIDGET/Contents/MacOS/CadenceWidget" > /dev/null 2>&1 \
+            || echo "App Intents metadata failed: the widget's buttons will do nothing." >&2
+        rm -rf "$LISTS"
+    else
+        echo "No constant values for CadenceWidget: the widget's buttons will do nothing." >&2
+    fi
+else
+    echo "No appintentsmetadataprocessor (needs Xcode): the widget's buttons will do nothing." >&2
+fi
+cat > build/widget.entitlements <<ENTITLEMENTS
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>com.apple.security.app-sandbox</key> <true/>
+    $GROUP_ENTITLEMENT
+</dict>
+</plist>
+ENTITLEMENTS
+
 # Frameworks first, then the app: nested code must be signed before its host.
 for framework in "$APP/Contents/Frameworks"/*.framework; do
     codesign --force --sign "$SIGN_IDENTITY" --timestamp=none "$framework" 2>/dev/null
 done
+codesign --force --sign "$SIGN_IDENTITY" --timestamp=none \
+    --entitlements build/widget.entitlements "$WIDGET"
 # Guarded expansion: bash 3.2 is what macOS ships, and there an empty array
 # expanded as "${a[@]}" under `set -u` is an unbound variable rather than
 # nothing at all — which is why SANDBOX=0 could not build.

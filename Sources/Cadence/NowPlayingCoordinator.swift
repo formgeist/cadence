@@ -23,10 +23,13 @@ final class NowPlayingCoordinator {
     private var lastPublishedTrack: Track.ID?
     private var lastPublishedState: Bool?
     private var artworkTask: Task<Void, Never>?
+    /// The desktop widget, fed from the same poll.
+    private let widgets: WidgetPublisher?
 
     init(playback: PlaybackController, artwork: (any ArtworkStore)?) {
         self.playback = playback
         self.artwork = artwork
+        self.widgets = WidgetPublisher(playback: playback, artwork: artwork)
         registerCommands()
         startObserving()
     }
@@ -99,6 +102,7 @@ final class NowPlayingCoordinator {
                 try? await Task.sleep(for: .milliseconds(500))
                 guard let self else { return }
                 self.publishIfChanged()
+                self.widgets?.update()
             }
         }
     }
