@@ -99,6 +99,16 @@ Two things worth knowing:
   playback rate and the last known position, and republishing every tick makes
   the Control Center scrubber stutter.
 
+### Cadence's own desktop widget
+
+`CadenceWidget` is a WidgetKit extension in small, medium and large: the cover,
+the track, live progress, and play/pause, previous and next. Its views and the
+data it shares with the app are in `CadenceWidgetKit`, which the iOS app's
+widget uses too. `WidgetPublisher` writes what is playing to an App Group
+folder whenever the track, play state or position changes, and acts on the
+widget's buttons, which reach it as distributed notifications. A button
+pressed while Cadence is not running launches it to carry the press out.
+
 ### When the output device goes away
 
 Unplugging headphones mid-track **pauses** and keeps the position, rather than
@@ -478,7 +488,8 @@ Dock; check the icon with `make app` and Finder.
 There is no Xcode on this machine and therefore no `.xcodeproj` — but an `.app`
 is a directory with a known shape, and [`Scripts/make-app.sh`](Scripts/make-app.sh)
 assembles one: Info.plist, the resource bundles, the icon, the ten decoder
-frameworks, and an ad-hoc signature with the sandbox entitlements.
+frameworks, the desktop widget extension, and an ad-hoc signature with the
+sandbox entitlements.
 
 That matters more than convenience. A real bundle identity is what Now Playing,
 media keys, the app sandbox, security-scoped bookmarks and window restoration
@@ -490,6 +501,13 @@ One consequence to know about: SwiftPM's generated `Bundle.module` accessor
 looks only beside the executable or at the `.app` root — never in
 `Contents/Resources` — and calls `fatalError` when it finds nothing. `FontLoader`
 resolves its own bundle instead, and degrades to system fonts rather than dying.
+
+The widget extension is a SwiftPM executable wrapped as an `.appex` by the same
+script. Two steps Xcode would take care of are done by hand there: the binary
+is linked with `NSExtensionMain` as its entry point (started at its own `main`
+it exits at once), and Xcode's `appintentsmetadataprocessor` turns the
+compiler's constant values into the `Metadata.appintents` the widget's buttons
+need. That one step does need a full Xcode; see CONTRIBUTING.md.
 
 Another: `keychain-access-groups` is validated against the signature's team
 identifier, which an ad-hoc signature does not have. Current macOS does not

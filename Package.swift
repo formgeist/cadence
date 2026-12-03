@@ -19,6 +19,8 @@ let package = Package(
         .library(name: "CadenceRemote", targets: ["CadenceRemote"]),
         .library(name: "CadenceLocal", targets: ["CadenceLocal"]),
         .executable(name: "Cadence", targets: ["Cadence"]),
+        .library(name: "CadenceWidgetKit", targets: ["CadenceWidgetKit"]),
+        .executable(name: "CadenceWidget", targets: ["CadenceWidget"]),
     ],
     dependencies: [
         // Not a product dependency: swift-testing normally ships inside Xcode's
@@ -90,7 +92,7 @@ let package = Package(
         .executableTarget(
             name: "Cadence",
             dependencies: ["CadenceCore", "CadenceLibrary", "CadenceAudio", "CadenceDesign",
-                           "CadenceServer", "CadenceRemote"]
+                           "CadenceServer", "CadenceRemote", "CadenceWidgetKit"]
         ),
 
         .testTarget(
@@ -105,6 +107,14 @@ let package = Package(
             name: "CadenceDesignTests",
             dependencies: [
                 "CadenceDesign",
+                .product(name: "Testing", package: "swift-testing"),
+            ]
+        ),
+
+        .testTarget(
+            name: "CadenceWidgetKitTests",
+            dependencies: [
+                "CadenceWidgetKit",
                 .product(name: "Testing", package: "swift-testing"),
             ]
         ),
@@ -169,6 +179,24 @@ let package = Package(
                 // by hand, which needs the migrator's own API.
                 .product(name: "GRDB", package: "GRDB.swift"),
                 .product(name: "Testing", package: "swift-testing"),
+            ]
+        ),
+
+        // The now-playing widget's views, the snapshot the app shares with it
+        // and the store in the App Group container. The Mac's widget extension
+        // and the iOS one both draw with it.
+        .target(name: "CadenceWidgetKit", dependencies: ["CadenceDesign"]),
+
+        // The Mac's widget extension, packed into Cadence.app as an .appex
+        // by Scripts/make-app.sh. macOS only. Its entry point is
+        // NSExtensionMain, as Xcode links an extension, not the `main` that
+        // @main generates: started at `main` it exits as soon as it launches.
+        .executableTarget(
+            name: "CadenceWidget",
+            dependencies: ["CadenceWidgetKit"],
+            swiftSettings: [.unsafeFlags(["-application-extension"])],
+            linkerSettings: [
+                .unsafeFlags(["-Xlinker", "-e", "-Xlinker", "_NSExtensionMain", "-Xlinker", "-application_extension"]),
             ]
         ),
 
