@@ -192,6 +192,47 @@ extension MusicFolders {
 @Suite("Linked folders and iCloud placeholders", .serialized)
 struct LinkedFolderTests {
 
+    @Test("A file moved between Documents and a linked folder keeps its id, playlist place and like")
+    func moveAcrossFolders() async throws {
+        try await withFolders { folders in
+            let elsewhere = try folders.makeElsewhere()
+            let library = try await folders.open()
+            try await library.link(elsewhere)
+            try await library.scan()
+
+            let album = folders.music.appendingPathComponent("Vera Lindqvist/Sound of the Slow Hours")
+            let original = try #require(try await library.store.allTracks()
+                .first { $0.url.deletingLastPathComponent().lastPathComponent == album.lastPathComponent
+                    && $0.url.lastPathComponent == "tagged.mp3" })
+            let playlist = try await library.store.createPlaylist(named: "Evening")
+            try await library.store.addTracks([original.id], to: playlist.id)
+            try await library.store.setLiked(true, trackIDs: [original.id])
+
+            // Out to the linked folder, which already has a copy of its own
+            // at its top level, so the move goes into a folder there.
+            let away = elsewhere.appendingPathComponent("Moved", isDirectory: true)
+            try FileManager.default.createDirectory(at: away, withIntermediateDirectories: true)
+            try FileManager.default.moveItem(at: album.appendingPathComponent("tagged.mp3"),
+                                             to: away.appendingPathComponent("tagged.mp3"))
+            var scan = try await library.scan()
+            #expect(scan.summary.moved == 1)
+            #expect(scan.summary.removed == 0)
+            #expect(try await library.store.likedTrackIDs() == [original.id])
+            let moved = try #require(try await library.store.allTracks().first { $0.id == original.id })
+            #expect(moved.url.deletingLastPathComponent().lastPathComponent == "Moved")
+
+            // And back into Documents, under a new name.
+            try FileManager.default.moveItem(at: away.appendingPathComponent("tagged.mp3"),
+                                             to: folders.music.appendingPathComponent("Back.mp3"))
+            scan = try await library.scan()
+            #expect(scan.summary.moved == 1)
+            #expect(scan.summary.removed == 0)
+            #expect(try await library.store.likedTrackIDs() == [original.id])
+            let playlistID = try #require(try await library.client.playlists().first?.id)
+            #expect(try await library.client.playlist(id: playlistID).entry?.count == 1)
+        }
+    }
+
     @Test("A linked folder is scanned with Documents, and unlinking takes its tracks out")
     func linkScanUnlink() async throws {
         try await withFolders { folders in
