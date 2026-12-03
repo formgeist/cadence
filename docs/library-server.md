@@ -562,6 +562,13 @@ each with the moment it was liked in `starred`. The Mac likes songs only, so
 the starred artist and album lists are always empty. A song carries `starred`
 only in this answer; `getSong`, `getAlbum` and the rest do not report it.
 
+**Songs carry OpenSubsonic's `replayGain`:** `trackGain` and `albumGain` in
+decibels, `trackPeak` and `albumPeak` as linear amplitude, each left out when
+the file has no tag for it, and the whole object left out for an untagged
+file. Without it a client plays every file at its mastered level, and loud
+masters play far above quiet ones. A Mac too old to send it reads as
+untagged. The client adds a server's `baseGain`, which Cadence never sends.
+
 Both are read-only, like everything else: there is no endpoint to create or
 change a playlist, or to like a song.
 

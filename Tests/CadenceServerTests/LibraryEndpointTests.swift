@@ -7,7 +7,8 @@ import CadenceServer
 private func track(
     _ title: String, artist: String, albumArtist: String? = nil, album: String,
     year: Int?, number: Int, disc: Int? = nil, genre: String? = nil, artwork: String? = nil,
-    added: TimeInterval = 0, ext: String = "flac", format: AudioFormat = .cd
+    added: TimeInterval = 0, ext: String = "flac", format: AudioFormat = .cd,
+    replayGain: ReplayGain? = nil
 ) -> Track {
     Track(
         // A folder name that must never turn up in a response.
@@ -15,7 +16,7 @@ private func track(
         title: title, artist: artist, albumArtist: albumArtist ?? artist, albumTitle: album,
         genre: genre, year: year, trackNumber: number, discNumber: disc,
         duration: 200 + Double(number), format: format, artworkID: artwork,
-        dateAdded: Date(timeIntervalSince1970: 1_700_000_000 + added))
+        replayGain: replayGain, dateAdded: Date(timeIntervalSince1970: 1_700_000_000 + added))
 }
 
 private let corpus: [Track] = [
@@ -23,7 +24,8 @@ private let corpus: [Track] = [
           year: 2023, number: 1, genre: "Ambient", artwork: "aa11", added: 300),
     track("Slow Hours", artist: "Vera Lindqvist", album: "Sound of the Slow Hours",
           year: 2023, number: 2, genre: "Ambient", artwork: "aa11", added: 300,
-          format: .hiRes),
+          format: .hiRes,
+          replayGain: ReplayGain(trackGain: -7.5, trackPeak: 0.98, albumGain: -8.25)),
     track("First Light", artist: "Vera Lindqvist", album: "Early Works",
           year: nil, number: 1, added: 100),
     track("Come Together", artist: "The Beatles", album: "Abbey Road",
@@ -181,6 +183,23 @@ struct LibraryEndpointTests {
         #expect(song["bitDepth"] == nil)
     }
 
+    @Test("A song carries its ReplayGain, and an untagged one leaves it out")
+    func replayGain() async throws {
+        let library = try await TestLibrary(corpus)
+        let tracks = try await library.store.allTracks()
+        func song(_ title: String) async throws -> [String: Any] {
+            let stored = try #require(tracks.first { $0.title == title })
+            return await library.server().get(
+                "getSong", [("id", "tr-" + stored.id.uuidString.lowercased())]).object("song")
+        }
+        let gain = try #require(try await song("Slow Hours")["replayGain"] as? [String: Any])
+        #expect(gain["trackGain"] as? Double == -7.5)
+        #expect(gain["albumGain"] as? Double == -8.25)
+        #expect(gain["trackPeak"] as? Double == 0.98)
+        #expect(gain["albumPeak"] == nil)
+        #expect(try await song("Morning Static")["replayGain"] == nil)
+    }
+
     // MARK: Ids
 
     @Test("A missing id is a missing parameter", arguments: ["getArtist", "getAlbum", "getSong"])
@@ -233,7 +252,7 @@ struct LibraryEndpointTests {
                   number: $0.trackNumber ?? 0, disc: $0.discNumber, genre: $0.genre,
                   artwork: $0.artworkID,
                   added: $0.dateAdded.timeIntervalSince1970 - 1_700_000_000,
-                  ext: $0.url.pathExtension, format: $0.format)
+                  ext: $0.url.pathExtension, format: $0.format, replayGain: $0.replayGain)
         })
         let after = await server.get("search3", [("query", ""), ("songCount", "500")]).body
         #expect(before == after)

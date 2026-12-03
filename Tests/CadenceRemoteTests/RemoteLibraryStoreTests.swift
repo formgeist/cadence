@@ -54,6 +54,21 @@ struct RemoteLibraryStoreTests {
         }
     }
 
+    @Test("A track's ReplayGain comes across, and an untagged one stays untagged")
+    func replayGain() async throws {
+        try await withServer { server in
+            let gain = ReplayGain(trackGain: -7.5, trackPeak: 0.98, albumGain: -8.25, albumPeak: 1.0)
+            try await server.store.upsert([
+                Track(url: server.directory.appendingPathComponent("loud.flac"),
+                      title: "Loud", artist: "Ada Moss", albumTitle: "Hot Master",
+                      duration: 180, replayGain: gain),
+            ])
+            let tracks = try await RemoteLibraryStore(client: try await server.pair()).allTracks()
+            #expect(try #require(tracks.first { $0.title == "Loud" }).replayGain == gain)
+            #expect(tracks.filter { $0.title != "Loud" }.allSatisfy { $0.replayGain == nil })
+        }
+    }
+
     @Test("Artists are worked out as the Mac's own store works them out")
     func artists() async throws {
         try await withServer { server in

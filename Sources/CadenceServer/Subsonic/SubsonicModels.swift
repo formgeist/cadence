@@ -164,6 +164,9 @@ struct SongItem: Encodable, Sendable {
     var created: String
     /// When the song was liked. Set only where the answer is about likes.
     var starred: String?
+    /// OpenSubsonic's ReplayGain, left out for an untagged file, so a client
+    /// can play every track at a like loudness.
+    var replayGain: ReplayGainItem?
 
     init(_ track: Track, starred: Date? = nil) {
         self.starred = starred.map(Timestamp.string)
@@ -189,6 +192,23 @@ struct SongItem: Encodable, Sendable {
         samplingRate = Int(track.format.sampleRate)
         channelCount = track.format.channelCount
         created = Timestamp.string(track.dateAdded)
+        replayGain = track.replayGain.map(ReplayGainItem.init)
+    }
+}
+
+/// A song's ReplayGain as OpenSubsonic names it: gains in decibels, peaks
+/// as linear amplitude. A value the file has no tag for is left out.
+struct ReplayGainItem: Encodable, Sendable {
+    var trackGain: Double?
+    var albumGain: Double?
+    var trackPeak: Double?
+    var albumPeak: Double?
+
+    init(_ gain: ReplayGain) {
+        trackGain = gain.trackGain
+        albumGain = gain.albumGain
+        trackPeak = gain.trackPeak
+        albumPeak = gain.albumPeak
     }
 }
 

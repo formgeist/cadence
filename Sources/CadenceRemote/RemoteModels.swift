@@ -70,6 +70,28 @@ public struct RemoteSong: Codable, Sendable, Equatable, Identifiable {
     public var created: String?
     /// ISO 8601. Set only where the answer is about likes.
     public var starred: String?
+    /// Absent for an untagged file, and from a Mac too old to send it.
+    public var replayGain: RemoteReplayGain?
+}
+
+/// OpenSubsonic's `replayGain`: gains in decibels, peaks as linear
+/// amplitude. Each is absent when the file has no tag for it.
+public struct RemoteReplayGain: Codable, Sendable, Equatable {
+    public var trackGain: Double?
+    public var albumGain: Double?
+    public var trackPeak: Double?
+    public var albumPeak: Double?
+    /// Set by other servers; Cadence's own Mac leaves them out.
+    public var baseGain: Double?
+    public var fallbackGain: Double?
+
+    public init(trackGain: Double? = nil, albumGain: Double? = nil,
+                trackPeak: Double? = nil, albumPeak: Double? = nil) {
+        self.trackGain = trackGain
+        self.albumGain = albumGain
+        self.trackPeak = trackPeak
+        self.albumPeak = albumPeak
+    }
 }
 
 public struct RemotePlaylist: Codable, Sendable, Equatable, Identifiable {

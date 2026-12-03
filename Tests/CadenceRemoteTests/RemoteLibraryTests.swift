@@ -75,6 +75,22 @@ struct RemoteMappingTests {
         #expect(Playlist(remote: playlist) == nil)
     }
 
+    @Test("A song's ReplayGain reaches its track, with a server's base gain added")
+    func replayGain() throws {
+        let id = "tr-00000000-0000-0000-0000-000000000001"
+        func track(_ gain: String) throws -> Track? {
+            let json = #"{"id":"\#(id)","title":"x"\#(gain)}"#
+            return Track(remote: try JSONDecoder().decode(RemoteSong.self, from: Data(json.utf8)))
+        }
+        let tagged = try #require(try track(#","replayGain":{"trackGain":-7.5,"albumGain":-8,"trackPeak":0.9}"#))
+        #expect(tagged.replayGain == ReplayGain(trackGain: -7.5, trackPeak: 0.9, albumGain: -8))
+        let based = try #require(try track(#","replayGain":{"trackGain":-7,"baseGain":2}"#))
+        #expect(based.replayGain == ReplayGain(trackGain: -5))
+        // No gains, or a Mac too old to send any, is untagged.
+        #expect(try #require(try track(#","replayGain":{"trackPeak":0.9}"#)).replayGain == nil)
+        #expect(try #require(try track("")).replayGain == nil)
+    }
+
     @Test("An m4a with a bit depth is ALAC, without one AAC")
     func m4a() throws {
         func format(_ json: String) throws -> AudioFormat {
