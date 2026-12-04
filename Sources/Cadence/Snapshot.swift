@@ -211,8 +211,16 @@ enum Snapshot {
             open(container, album: "Undertow, Vol. II")
         },
 
+        // Lighting pinned, so the shot does not follow the Mac's appearance.
         Shot(name: "10-immersive", size: Tokens.Layout.defaultWindow) { container in
             open(container, album: "Sound of the Slow Hours", year: 2023)
+            container.model.immersiveLighting = .night
+            container.model.isImmersive = true
+        },
+
+        Shot(name: "10d-immersive-day", size: Tokens.Layout.defaultWindow) { container in
+            open(container, album: "Sound of the Slow Hours", year: 2023)
+            container.model.immersiveLighting = .day
             container.model.isImmersive = true
         },
 
@@ -553,7 +561,16 @@ enum Snapshot {
                 container.playback.play(boxSet)
             }))
         }
-        if let withArt = albums.first(where: { $0.artworkID != nil }) {
+        // Prefer a record whose artist has a photo, for the turntable's print.
+        // `SNAPSHOT_ALBUM=<part of a title>` picks the record instead.
+        let covered = albums.filter { $0.artworkID != nil }
+        let wanted = ProcessInfo.processInfo.environment["SNAPSHOT_ALBUM"]
+        let pick = wanted.flatMap { wanted in
+            covered.first { $0.title.localizedCaseInsensitiveContains(wanted) }
+        } ?? covered.first { album in
+            container.model.artworkID(forArtist: album.albumArtist) != album.artworkID
+        } ?? covered.first
+        if let withArt = pick {
             shots.append(("live-04-artwork", { container in
                 container.model.show(.album(withArt.key))
                 container.playback.play(withArt)
@@ -563,6 +580,17 @@ enum Snapshot {
                 container.playback.play(withArt)
                 container.model.isImmersive = true
             }))
+            // The turntable with real covers on the sleeve, the print and
+            // in the bin, which preview data can't show.
+            for lighting in [AppModel.ImmersiveLighting.night, .day] {
+                shots.append(("live-06-turntable-\(lighting.rawValue)", { container in
+                    container.model.show(.album(withArt.key))
+                    container.playback.play(withArt)
+                    container.model.immersiveStyle = .turntable
+                    container.model.immersiveLighting = lighting
+                    container.model.isImmersive = true
+                }))
+            }
         }
 
         var written = 0
@@ -599,7 +627,9 @@ enum Snapshot {
             // Longer than the preview pass: artwork loads asynchronously, and a
             // shot taken before it arrives shows placeholders and proves
             // nothing.
-            for _ in 0..<10 { try await Task.sleep(for: .milliseconds(120)) }
+            // The turntable warps covers once they arrive, then fills the bin.
+            let ticks = name.contains("turntable") ? 30 : 10
+            for _ in 0..<ticks { try await Task.sleep(for: .milliseconds(120)) }
 
             guard let contentView = window.contentView else { continue }
             contentView.layoutSubtreeIfNeeded()

@@ -228,6 +228,13 @@ struct CadenceGlyph: Sendable {
         .dot(10.5, 12, 1.1),
         .line("M17.5 6.8v6.4l-2.8 2.8"),
     ])
+    /// Day, night, and the half-filled disc for following the system.
+    private static let sun = CadenceGlyph([
+        .ring(12, 12, 3.8),
+        .line("M12 3.5v2M12 18.5v2M3.5 12h2M18.5 12h2M6 6l1.4 1.4M16.6 16.6 18 18M6 18l1.4-1.4M16.6 7.4 18 6"),
+    ])
+    private static let moon = CadenceGlyph([.line("M19.5 14.2A7.8 7.8 0 1 1 9.8 4.5a6.1 6.1 0 0 0 9.7 9.7z")])
+    private static let automatic = CadenceGlyph([.ring(12, 12, 8), .flat("M12 4a8 8 0 0 0 0 16z")])
     private static let track = CadenceGlyph([
         .line("M9.5 17V6.2l10-2V15"), .ring(7, 17.2, 2.5), .ring(17, 15.2, 2.5),
     ])
@@ -371,6 +378,9 @@ struct CadenceGlyph: Sendable {
         "sidebar.right": sidebarRight,
         "list.bullet": list,
         "turntable": turntable,
+        "sun.max": sun,
+        "moon": moon,
+        "circle.lefthalf.filled": automatic,
         "music.note": track,
         "headphones": headphones,
         "plus": plus,

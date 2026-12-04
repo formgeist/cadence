@@ -115,6 +115,31 @@ final class AppModel {
         }
     }
 
+    /// The light in the turntable room. `auto` follows the Mac's own
+    /// appearance, not the app's, which is always dark.
+    enum ImmersiveLighting: String, CaseIterable, Identifiable {
+        case auto, day, night
+
+        var id: String { rawValue }
+
+        var systemImage: String {
+            switch self {
+            case .auto: "circle.lefthalf.filled"
+            case .day: "sun.max"
+            case .night: "moon"
+            }
+        }
+
+        /// Tooltip and VoiceOver label.
+        var help: String {
+            switch self {
+            case .auto: "Day or night, following the system appearance"
+            case .day: "Day"
+            case .night: "Night"
+            }
+        }
+    }
+
     /// How an artist page shows their albums. `list` stacks each record with
     /// its full tracklist; `grid` is the cover grid the Albums tab uses.
     enum ArtistAlbumLayout: String, CaseIterable, Identifiable {
@@ -355,6 +380,12 @@ final class AppModel {
             settings.set(immersiveStyle.rawValue, forKey: .immersiveStyle)
         }
     }
+    var immersiveLighting: ImmersiveLighting = .auto {
+        didSet {
+            guard oldValue != immersiveLighting else { return }
+            settings.set(immersiveLighting.rawValue, forKey: .immersiveLighting)
+        }
+    }
     var artistAlbumLayout: ArtistAlbumLayout = .list {
         didSet {
             guard oldValue != artistAlbumLayout else { return }
@@ -543,6 +574,10 @@ final class AppModel {
         if let raw = settings.string(forKey: .immersiveStyle),
            let restored = ImmersiveStyle(rawValue: raw) {
             immersiveStyle = restored
+        }
+        if let raw = settings.string(forKey: .immersiveLighting),
+           let restored = ImmersiveLighting(rawValue: raw) {
+            immersiveLighting = restored
         }
         if let raw = settings.string(forKey: .artistAlbumLayout),
            let restored = ArtistAlbumLayout(rawValue: raw) {

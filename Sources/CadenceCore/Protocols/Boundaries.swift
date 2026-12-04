@@ -245,6 +245,8 @@ public enum SettingsKey: String, Sendable {
     case genreAlbumLayout
     /// What the immersive view centres on: `cover` or `turntable`.
     case immersiveStyle
+    /// The turntable room's light: `auto`, `day` or `night`.
+    case immersiveLighting
     /// JSON-encoded `[String]` — recent search terms and recently played
     /// track ids, most-recent first. See #72.
     case recentSearches, recentlyPlayed

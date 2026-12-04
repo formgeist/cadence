@@ -92,7 +92,11 @@ let package = Package(
         .executableTarget(
             name: "Cadence",
             dependencies: ["CadenceCore", "CadenceLibrary", "CadenceAudio", "CadenceDesign",
-                           "CadenceServer", "CadenceRemote", "CadenceWidgetKit"]
+                           "CadenceServer", "CadenceRemote", "CadenceWidgetKit"],
+            // The immersive turntable's rendered layers, made by
+            // Scripts/turntable-scene. Copied as a folder so the layout file
+            // and images keep their names.
+            resources: [.copy("Resources/Turntable")]
         ),
 
         .testTarget(
