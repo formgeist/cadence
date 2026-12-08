@@ -40,7 +40,9 @@ public struct RecordShelfGeometry: Equatable, Sendable {
 
     public init(size: CGSize) {
         self.size = size
-        coverSize = min(size.height * 0.66, 420)
+        // On a phone the width runs out first: an opened cover leaves a
+        // little of the shelf showing either side.
+        coverSize = min(size.height * 0.66, size.width * 0.62, 420)
         thickness = (coverSize * 0.075).rounded()
         pitch = (coverSize * 0.24).rounded()
         radius = max(size.width * 0.52, coverSize * 1.5)
@@ -326,6 +328,15 @@ public struct RecordShelfGeometry: Equatable, Sendable {
 
 // MARK: - Spine
 
+public enum RecordShelfDefaults {
+    /// Touch screens have no hover, so a tap shows the cover first.
+    #if os(iOS)
+    public static let revealsOnTap = true
+    #else
+    public static let revealsOnTap = false
+    #endif
+}
+
 /// What a record's spine says, and its colour.
 public struct RecordSpine: Equatable, Sendable {
     public var title: String
@@ -364,6 +375,11 @@ public struct RecordShelf<Item: Identifiable, Cover: View>: View {
     var cover: (Item) -> Cover
     var open: (Item) -> Void
     var accessibilityLabel: (Item) -> String
+    /// Called as the shelf nears its last record, to load more.
+    var onReachEnd: (() -> Void)?
+    /// Where there is no pointer to hover with: a tap swings a record open
+    /// to show its cover, and a tap on the open cover opens the record.
+    var revealsOnTap: Bool
     /// Set to scroll a record to the middle; cleared once it is under way.
     @Binding var target: Item.ID?
     /// The record in the middle, kept up to date while scrolling and
@@ -398,7 +414,11 @@ public struct RecordShelf<Item: Identifiable, Cover: View>: View {
                 section: @escaping (Item) -> String? = { _ in nil },
                 accessibilityLabel: @escaping (Item) -> String,
                 open: @escaping (Item) -> Void,
+                revealsOnTap: Bool = RecordShelfDefaults.revealsOnTap,
+                onReachEnd: (() -> Void)? = nil,
                 @ViewBuilder cover: @escaping (Item) -> Cover) {
+        self.revealsOnTap = revealsOnTap
+        self.onReachEnd = onReachEnd
         self.items = items
         self._target = target
         self._position = position
@@ -444,6 +464,7 @@ public struct RecordShelf<Item: Identifiable, Cover: View>: View {
                 }
                 .onChange(of: geometry.centeredIndex(at: offset, count: items.count)) { _, index in
                     if items.indices.contains(index) { position = items[index].id }
+                    if index >= items.count - 8 { onReachEnd?() }
                 }
                 .onChange(of: target) { _, _ in
                     guard let target, let index = items.firstIndex(where: { $0.id == target })
@@ -498,7 +519,12 @@ public struct RecordShelf<Item: Identifiable, Cover: View>: View {
             .contentShape(Rectangle())
             .onTapGesture(coordinateSpace: .named(Self.space)) { location in
                 isFocused = true
-                if let index = index(at: location, geometry) { open(items[index]) }
+                let index = index(at: location, geometry)
+                if revealsOnTap && index != live.motion.goal {
+                    hover(index)
+                } else if let index {
+                    open(items[index])
+                }
             }
             .onContinuousHover(coordinateSpace: .named(Self.space)) { phase in
                 switch phase {
