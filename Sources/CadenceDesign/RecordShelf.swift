@@ -48,6 +48,40 @@ public struct RecordShelfGeometry: Equatable, Sendable {
         maxAngle = .pi * 0.47
         openTurn = 0.28
         driftTurn = 0.35
+        revealTurn = 1.0
+    }
+
+    /// How far a record under the pointer swings open to show its cover.
+    public var revealTurn: Double
+
+    /// Where one record stands and how it is turned. `reveal` runs from 0,
+    /// standing in the bin, to 1, pulled out and swung open toward you.
+    public struct Pose: Equatable, Sendable {
+        public var angle: Double
+        public var turn: Double
+        public var pull: CGFloat
+        public var lift: CGFloat
+    }
+
+    public func pose(angle: Double, reveal: Double = 0) -> Pose {
+        let resting = turn(at: angle)
+        // The way the cover already faces: toward the middle.
+        let open = angle < 0 ? -revealTurn : revealTurn
+        return Pose(angle: angle,
+                    turn: resting + (open - resting) * reveal,
+                    pull: coverSize * 0.3 * CGFloat(reveal),
+                    lift: coverSize * 0.04 * CGFloat(reveal))
+    }
+
+    /// How far round the drum the records beside an opened one move, so
+    /// its cover has room: a cover's width on the side it swings toward,
+    /// a little on the other.
+    public func parting(of index: Int, from opened: Int, openedAngle: Double) -> Double {
+        guard index != opened else { return 0 }
+        let coverSide = openedAngle < 0 ? 1 : -1
+        let side = index > opened ? 1 : -1
+        let gap = side == coverSide ? coverSize * 0.7 : pitch * 0.35
+        return Double(side) * Double(gap / radius)
     }
 
     /// How far the record standing `angle` round the drum is turned from
@@ -86,49 +120,52 @@ public struct RecordShelfGeometry: Equatable, Sendable {
         return lower < upper ? lower..<upper : 0..<0
     }
 
-    /// One point of the record standing `angle` round the drum: `inward`
-    /// from its spine toward the axis, `across` its thickness and `y` up
-    /// from the middle, projected onto the screen. The spine sits on the
-    /// drum; the record itself is turned by `turn(at:)` about the spine.
-    func project(angle: Double, inward: CGFloat, across: CGFloat, y: CGFloat) -> CGPoint {
-        let turn = turn(at: angle)
-        let spineX = radius * CGFloat(sin(angle))
+    /// One point of a record in `pose`: `inward` from its spine toward the
+    /// axis, `across` its thickness and `y` up from the middle, projected
+    /// onto the screen. The spine sits on the drum, or pulled out in front
+    /// of it; the record is turned about its spine.
+    func project(_ pose: Pose, inward: CGFloat, across: CGFloat, y: CGFloat) -> CGPoint {
+        let spineX = radius * CGFloat(sin(pose.angle))
         // The front of the drum is the screen plane, z = 0; everything else
         // is behind it.
-        let spineZ = radius * CGFloat(cos(angle)) - radius
-        let sine = CGFloat(sin(turn)), cosine = CGFloat(cos(turn))
+        let spineZ = radius * CGFloat(cos(pose.angle)) - radius + pose.pull
+        let sine = CGFloat(sin(pose.turn)), cosine = CGFloat(cos(pose.turn))
         let x = spineX - inward * sine + across * cosine
         let z = spineZ - inward * cosine - across * sine
         let scale = eyeDistance / (eyeDistance - z)
-        return CGPoint(x: size.width / 2 + x * scale, y: size.height / 2 - y * scale)
+        return CGPoint(x: size.width / 2 + x * scale,
+                       y: size.height / 2 - (y + pose.lift) * scale)
     }
 
-    /// The four screen corners of record `index`'s spine: top-left,
-    /// top-right, bottom-right, bottom-left as you read it.
-    public func spine(angle: Double) -> Quad {
+    /// The four screen corners of a record's spine: top-left, top-right,
+    /// bottom-right, bottom-left as you read it.
+    public func spine(_ pose: Pose) -> Quad {
         let half = thickness / 2, top = coverSize / 2
         return Quad(
-            project(angle: angle, inward: 0, across: -half, y: top),
-            project(angle: angle, inward: 0, across: half, y: top),
-            project(angle: angle, inward: 0, across: half, y: -top),
-            project(angle: angle, inward: 0, across: -half, y: -top))
+            project(pose, inward: 0, across: -half, y: top),
+            project(pose, inward: 0, across: half, y: top),
+            project(pose, inward: 0, across: half, y: -top),
+            project(pose, inward: 0, across: -half, y: -top))
     }
 
     /// The four screen corners of the cover face that looks toward the
     /// middle of the shelf, ordered so the artwork reads the right way round
     /// on both sides.
-    public func cover(angle: Double) -> Quad {
+    public func cover(_ pose: Pose) -> Quad {
         let top = coverSize / 2
         // Left of the middle the face on the drum's forward side looks at
         // you, and its spine edge is on the left; right of it, the other.
-        let side: CGFloat = angle < 0 ? thickness / 2 : -thickness / 2
-        let (left, right): (CGFloat, CGFloat) = angle < 0 ? (0, coverSize) : (coverSize, 0)
+        let side: CGFloat = pose.angle < 0 ? thickness / 2 : -thickness / 2
+        let (left, right): (CGFloat, CGFloat) = pose.angle < 0 ? (0, coverSize) : (coverSize, 0)
         return Quad(
-            project(angle: angle, inward: left, across: side, y: top),
-            project(angle: angle, inward: right, across: side, y: top),
-            project(angle: angle, inward: right, across: side, y: -top),
-            project(angle: angle, inward: left, across: side, y: -top))
+            project(pose, inward: left, across: side, y: top),
+            project(pose, inward: right, across: side, y: top),
+            project(pose, inward: right, across: side, y: -top),
+            project(pose, inward: left, across: side, y: -top))
     }
+
+    public func spine(angle: Double) -> Quad { spine(pose(angle: angle)) }
+    public func cover(angle: Double) -> Quad { cover(pose(angle: angle)) }
 
     /// Four corners on the screen, clockwise from the top left.
     public struct Quad: Equatable, Sendable {
@@ -238,7 +275,14 @@ public struct RecordShelf<Item: Identifiable, Cover: View>: View {
     @Binding var position: Item.ID?
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.recordShelfPreviewHover) private var previewHover
     @State private var offset: CGFloat = 0
+    /// The same offset, for the scroll view's own tap and hover handlers:
+    /// SwiftUI keeps the content's closures from an earlier body, which
+    /// still see the offset `@State` had then.
+    @State private var live = LiveOffset()
+    /// The record under the pointer, swung open to show its cover.
+    @State private var hovered: Int?
     @FocusState private var isFocused: Bool
 
     public init(items: [Item],
@@ -283,6 +327,10 @@ public struct RecordShelf<Item: Identifiable, Cover: View>: View {
                     try? await Task.sleep(for: .milliseconds(50))
                     if let position, let index = items.firstIndex(where: { $0.id == position }) {
                         scroller.scrollTo(index, anchor: .center)
+                    }
+                    if let previewHover {
+                        try? await Task.sleep(for: .milliseconds(100))
+                        hover(geometry.centeredIndex(at: live.value, count: items.count) + previewHover)
                     }
                 }
                 .onChange(of: geometry.centeredIndex(at: offset, count: items.count)) { _, index in
@@ -333,14 +381,43 @@ public struct RecordShelf<Item: Identifiable, Cover: View>: View {
             .contentShape(Rectangle())
             .onTapGesture(coordinateSpace: .named(Self.space)) { location in
                 isFocused = true
-                if let item = item(at: location, geometry) { open(item) }
+                if let index = index(at: location, geometry) { open(items[index]) }
+            }
+            .onContinuousHover(coordinateSpace: .named(Self.space)) { phase in
+                switch phase {
+                case .active(let location): hover(index(at: location, geometry))
+                case .ended: hover(nil)
+                }
             }
         }
         .onScrollGeometryChange(for: CGFloat.self) { scroll in
             scroll.contentOffset.x + scroll.contentInsets.leading
         } action: { _, new in
             offset = new
+            live.value = new
+            // A scroll moves the record out from under a still pointer; the
+            // next move of the pointer picks up whatever is there now.
+            hover(nil)
         }
+    }
+
+    private func hover(_ index: Int?) {
+        guard index != live.hovered else { return }
+        live.hovered = index
+        withAnimation(reduceMotion ? nil : .smooth(duration: 0.35)) { hovered = index }
+    }
+
+    /// How far the shelf has turned record `index` and how open it is, as
+    /// the hover is heading: what the pointer is aiming at.
+    private func target(_ index: Int, _ geometry: RecordShelfGeometry,
+                        live: Bool = false) -> (angle: Double, reveal: Double) {
+        let offset = live ? self.live.value : self.offset
+        let hovered = live ? self.live.hovered : self.hovered
+        let angle = geometry.angle(of: index, offset: offset)
+        guard let hovered else { return (angle, 0) }
+        let shift = geometry.parting(of: index, from: hovered,
+                                     openedAngle: geometry.angle(of: hovered, offset: offset))
+        return (angle + shift, index == hovered ? 1 : 0)
     }
 
     private func step(_ delta: Int, _ geometry: RecordShelfGeometry, _ scroller: ScrollViewProxy) {
@@ -362,18 +439,24 @@ public struct RecordShelf<Item: Identifiable, Cover: View>: View {
         return accessibilityLabel(items[geometry.centeredIndex(at: offset, count: items.count)])
     }
 
-    /// The front-most record under `point`: the one nearest the middle wins
-    /// where records overlap, as it is the one drawn on top.
-    private func item(at point: CGPoint, _ geometry: RecordShelfGeometry) -> Item? {
-        geometry.visibleRange(offset: offset, count: items.count)
-            .map { ($0, geometry.angle(of: $0, offset: offset)) }
-            .filter { abs($0.1) <= geometry.maxAngle }
-            .sorted { abs($0.1) < abs($1.1) }
-            .first { _, angle in
-                geometry.cover(angle: angle).contains(point)
-                    || geometry.spine(angle: angle).contains(point)
+    /// The front-most record under `point`: an opened record first, then
+    /// the one nearest the middle, the order they are drawn in.
+    private func index(at point: CGPoint, _ geometry: RecordShelfGeometry) -> Int? {
+        let hovered = live.hovered
+        return geometry.visibleRange(offset: live.value, count: items.count)
+            .map { index -> (Int, RecordShelfGeometry.Pose) in
+                let (angle, reveal) = target(index, geometry, live: true)
+                return (index, geometry.pose(angle: angle, reveal: reveal))
             }
-            .map { items[$0.0] }
+            .filter { abs($0.1.angle) <= geometry.maxAngle }
+            .sorted { a, b in
+                if (a.0 == hovered) != (b.0 == hovered) { return a.0 == hovered }
+                return abs(a.1.angle) < abs(b.1.angle)
+            }
+            .first { _, pose in
+                geometry.cover(pose).contains(point) || geometry.spine(pose).contains(point)
+            }
+            .map(\.0)
     }
 
     // MARK: Drawing
@@ -383,11 +466,13 @@ public struct RecordShelf<Item: Identifiable, Cover: View>: View {
         return ZStack(alignment: .topLeading) {
             Color.clear
             ForEach(Array(range), id: \.self) { index in
-                let angle = geometry.angle(of: index, offset: offset)
-                if abs(angle) <= geometry.maxAngle {
+                let resting = geometry.angle(of: index, offset: offset)
+                let (angle, reveal) = target(index, geometry)
+                if abs(resting) <= geometry.maxAngle {
                     let item = items[index]
-                    record(item, angle: angle, geometry)
-                        .zIndex(-abs(angle))
+                    RecordFace(geometry: geometry, angle: angle, reveal: reveal,
+                               spine: spine(item), cover: cover(item))
+                        .zIndex(index == hovered ? 100 : -abs(resting))
                     if let label = section(item),
                        index == 0 || section(items[index - 1]) != label,
                        abs(angle) < geometry.maxAngle * 0.85 {
@@ -400,31 +485,6 @@ public struct RecordShelf<Item: Identifiable, Cover: View>: View {
         .frame(width: geometry.size.width, height: geometry.size.height)
     }
 
-    @ViewBuilder
-    private func record(_ item: Item, angle: Double, _ geometry: RecordShelfGeometry) -> some View {
-        let coverSize = CGSize(width: geometry.coverSize, height: geometry.coverSize)
-        let spineSize = CGSize(width: geometry.thickness, height: geometry.coverSize)
-        let turn = abs(sin(geometry.turn(at: angle)))
-        let details = spine(item)
-
-        // A face turned edge-on catches less light; the far ones fade out
-        // into the dark instead of stopping at a hard edge.
-        let shade = 0.5 * (1 - turn) + 0.05 + 0.25 * abs(angle) / geometry.maxAngle
-        let fade = max(0, min(1, (geometry.maxAngle - abs(angle)) / 0.25))
-
-        ZStack(alignment: .topLeading) {
-            cover(item)
-                .frame(width: coverSize.width, height: coverSize.height)
-                .clipped()
-                .overlay(Color.black.opacity(shade))
-                .projectionEffect(geometry.cover(angle: angle).transform(from: coverSize))
-
-            SpineFace(spine: details, size: spineSize)
-                .overlay(Color.black.opacity(0.35 * turn))
-                .projectionEffect(geometry.spine(angle: angle).transform(from: spineSize))
-        }
-        .opacity(fade)
-    }
 
     private func sectionLabel(_ text: String, at point: CGPoint, angle: Double) -> some View {
         Text(text.uppercased())
@@ -436,8 +496,65 @@ public struct RecordShelf<Item: Identifiable, Cover: View>: View {
     }
 }
 
+/// One record: its cover and spine, each mapped onto where they stand.
+/// Animatable, so a record swinging open or making room for a neighbour
+/// moves through every pose in between rather than jumping.
+@available(macOS 15, iOS 18, *)
+private struct RecordFace<Cover: View>: View, @preconcurrency Animatable {
+    var geometry: RecordShelfGeometry
+    var angle: Double
+    var reveal: Double
+    var spine: RecordSpine
+    var cover: Cover
+
+    var animatableData: AnimatablePair<Double, Double> {
+        get { AnimatablePair(angle, reveal) }
+        set { (angle, reveal) = (newValue.first, newValue.second) }
+    }
+
+    var body: some View {
+        let pose = geometry.pose(angle: angle, reveal: reveal)
+        let coverSize = CGSize(width: geometry.coverSize, height: geometry.coverSize)
+        let spineSize = CGSize(width: geometry.thickness, height: geometry.coverSize)
+        let turn = abs(sin(pose.turn))
+
+        // A face turned edge-on catches less light, and an opened one
+        // catches it all; the far ones fade out into the dark instead of
+        // stopping at a hard edge.
+        let shade = (0.5 * (1 - turn) + 0.05 + 0.25 * abs(angle) / geometry.maxAngle)
+            * (1 - reveal)
+        let fade = max(0, min(1, (geometry.maxAngle - abs(angle)) / 0.25))
+
+        ZStack(alignment: .topLeading) {
+            cover
+                .frame(width: coverSize.width, height: coverSize.height)
+                .clipped()
+                .overlay(Color.black.opacity(shade))
+                .projectionEffect(geometry.cover(pose).transform(from: coverSize))
+                .shadow(color: .black.opacity(0.6 * reveal), radius: 24 * reveal, y: 12 * reveal)
+
+            SpineFace(spine: spine, size: spineSize)
+                .overlay(Color.black.opacity(0.35 * turn))
+                .projectionEffect(geometry.spine(pose).transform(from: spineSize))
+        }
+        .opacity(max(fade, reveal))
+    }
+}
+
 /// A spine: the record's colour with its names read top to bottom, and the
 /// small print at the foot.
+extension EnvironmentValues {
+    /// For design review: opens the record this many places from the
+    /// middle as if the pointer were on it, so the hover can be checked in
+    /// a screenshot. Nil, the default, leaves it to the pointer.
+    @Entry public var recordShelfPreviewHover: Int? = nil
+}
+
+private final class LiveOffset {
+    var value: CGFloat = 0
+    var hovered: Int?
+}
+
 private struct SpineFace: View {
     @Environment(\.self) private var environment
     var spine: RecordSpine

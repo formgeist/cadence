@@ -68,6 +68,11 @@ enum ShelfDemo {
             .environment(container.sharing)
             .environment(container.library)
             .environment(container.spotify)
+            // `CADENCE_SHELF_HOVER=<n>` opens the record n places right of
+            // the middle as if the pointer were on it, for checking the
+            // hover from a screenshot.
+            .environment(\.recordShelfPreviewHover,
+                         ProcessInfo.processInfo.environment["CADENCE_SHELF_HOVER"].flatMap { Int($0) })
             .preferredColorScheme(.dark)
             .background(Tokens.Palette.surface)
 
