@@ -77,6 +77,9 @@ struct RecordShelfGeometryTests {
 @Suite("Record shelf hit testing")
 struct RecordShelfHitTests {
     let geometry = RecordShelfGeometry(size: CGSize(width: 1064, height: 678))
+    /// A Mac window, and a phone held upright with bigger records.
+    static let shelves = [RecordShelfGeometry(size: CGSize(width: 1064, height: 678)),
+                          RecordShelfGeometry(size: CGSize(width: 402, height: 524), coverShare: 0.86)]
 
     @Test("A turned cover contains its own middle", arguments: [-0.9, -0.3, -0.05, 0.05, 0.3, 0.9])
     func coverContainsMiddle(angle: Double) {
@@ -88,8 +91,8 @@ struct RecordShelfHitTests {
     }
 
     @Test("An opened record turns its cover flat to you, inside the shelf",
-          arguments: [-1.2, -0.5, 0.0, 0.4, 1.2])
-    func opensFlat(angle: Double) {
+          arguments: shelves, [-1.2, -0.5, 0.0, 0.4, 1.2])
+    func opensFlat(geometry: RecordShelfGeometry, angle: Double) {
         let opened = geometry.cover(geometry.pose(angle: angle, reveal: 1))
         let width = opened.maxX - opened.minX
         let height = opened.bottomLeft.y - opened.topLeft.y
@@ -99,8 +102,8 @@ struct RecordShelfHitTests {
     }
 
     @Test("The records beside an opened one stand clear of it all through its swing",
-          arguments: [-1.0, -0.4, -0.05, 0.0, 0.3, 0.9])
-    func neighboursClear(angle: Double) {
+          arguments: shelves, [-1.0, -0.4, -0.05, 0.0, 0.3, 0.9])
+    func neighboursClear(geometry: RecordShelfGeometry, angle: Double) {
         let step = Double(geometry.pitch / geometry.radius)
         for reveal in stride(from: 0.0, through: 1.0, by: 0.05) {
             let pose = geometry.pose(angle: angle, reveal: reveal)
@@ -121,9 +124,10 @@ struct RecordShelfHitTests {
     }
 
     @Test("Records at rest never pass through one another, wherever the shelf stops",
-          arguments: [1064.0, 1200.0, 800.0])
-    func restingApart(width: Double) {
-        let geometry = RecordShelfGeometry(size: CGSize(width: width, height: 678))
+          arguments: [(1064.0, 678.0, 0.62), (1200, 678, 0.62), (800, 678, 0.62), (402, 524, 0.86)])
+    func restingApart(width: Double, height: Double, share: Double) {
+        let geometry = RecordShelfGeometry(size: CGSize(width: width, height: height),
+                                           coverShare: share)
         let r = Double(geometry.radius), c = Double(geometry.coverSize)
         // Seen from above: each record a line from its spine back along its cover.
         func segment(_ angle: Double) -> (CGPoint, CGPoint) {

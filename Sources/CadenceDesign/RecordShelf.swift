@@ -38,14 +38,16 @@ public struct RecordShelfGeometry: Equatable, Sendable {
     /// the covers at the edges still show.
     public var driftTurn: Double
 
-    public init(size: CGSize) {
+    /// `coverShare` is the most of the shelf's width a cover may take. On a
+    /// phone the width runs out first: at the default an opened cover
+    /// leaves a little of the shelf showing either side, and a larger share
+    /// makes bigger records and fewer of them in view.
+    public init(size: CGSize, coverShare: CGFloat = 0.62) {
         self.size = size
-        // On a phone the width runs out first: an opened cover leaves a
-        // little of the shelf showing either side.
         // Never nothing: a view is laid out at zero size for a moment, as
         // while the screen turns, and every place on the shelf divides by
         // the pitch.
-        coverSize = max(min(size.height * 0.66, size.width * 0.62, 420), 16)
+        coverSize = max(min(size.height * 0.66, size.width * coverShare, 420), 16)
         thickness = max((coverSize * 0.075).rounded(), 1)
         pitch = max((coverSize * 0.24).rounded(), 1)
         radius = max(size.width * 0.52, coverSize * 1.5)
@@ -383,6 +385,8 @@ public struct RecordShelf<Item: Identifiable, Cover: View>: View {
     /// Where there is no pointer to hover with: a tap swings a record open
     /// to show its cover, and a tap on the open cover opens the record.
     var revealsOnTap: Bool
+    /// The most of the shelf's width a cover may take.
+    var coverShare: CGFloat
     /// Set to scroll a record to the middle; cleared once it is under way.
     @Binding var target: Item.ID?
     /// The record in the middle, kept up to date while scrolling and
@@ -418,9 +422,11 @@ public struct RecordShelf<Item: Identifiable, Cover: View>: View {
                 accessibilityLabel: @escaping (Item) -> String,
                 open: @escaping (Item) -> Void,
                 revealsOnTap: Bool = RecordShelfDefaults.revealsOnTap,
+                coverShare: CGFloat = 0.62,
                 onReachEnd: (() -> Void)? = nil,
                 @ViewBuilder cover: @escaping (Item) -> Cover) {
         self.revealsOnTap = revealsOnTap
+        self.coverShare = coverShare
         self.onReachEnd = onReachEnd
         self.items = items
         self._target = target
@@ -434,7 +440,7 @@ public struct RecordShelf<Item: Identifiable, Cover: View>: View {
 
     public var body: some View {
         GeometryReader { proxy in
-            let geometry = RecordShelfGeometry(size: proxy.size)
+            let geometry = RecordShelfGeometry(size: proxy.size, coverShare: coverShare)
             ScrollViewReader { scroller in
                 ZStack {
                     TimelineView(.animation(paused: isStill)) { context in
