@@ -1,0 +1,482 @@
+import SwiftUI
+
+// MARK: - Geometry
+
+/// Where each record on a `RecordShelf` sits, and how it is projected.
+///
+/// The records stand like cards on a drum seen from the front: each one a
+/// thin slab pointing out from an upright axis behind the screen, its spine
+/// on the outside. The record in the middle faces you spine-on; the ones to
+/// either side turn their covers toward the middle and shrink as they recede
+/// round the drum. Scrolling turns the drum.
+///
+/// Pure arithmetic, kept apart from the view so it can be tested and tuned
+/// without drawing anything.
+public struct RecordShelfGeometry: Equatable, Sendable {
+    /// The viewport the shelf draws into.
+    public var size: CGSize
+    /// Scroll distance from one record to the next. At the middle of the
+    /// shelf the spines move exactly this far, so a drag tracks the finger.
+    public var pitch: CGFloat
+    /// Cover edge. Records are square, so this is both how tall a slab is
+    /// and how far it reaches in toward the axis.
+    public var coverSize: CGFloat
+    /// How thick a slab is: the width of its spine.
+    public var thickness: CGFloat
+    /// Radius of the drum the spines sit on.
+    public var radius: CGFloat
+    /// Distance from the eye to the front of the drum. Smaller is more
+    /// dramatic perspective.
+    public var eyeDistance: CGFloat
+    /// Records further round the drum than this are not drawn.
+    public var maxAngle: Double
+    /// How far a record swings open as it leaves the middle: the one in
+    /// the middle stands spine-on, and its neighbours open by this much
+    /// within a record, as when flipping through a bin.
+    public var openTurn: Double
+    /// How much more a record turns as it goes further round the drum, so
+    /// the covers at the edges still show.
+    public var driftTurn: Double
+
+    public init(size: CGSize) {
+        self.size = size
+        coverSize = min(size.height * 0.66, 420)
+        thickness = (coverSize * 0.075).rounded()
+        pitch = (coverSize * 0.24).rounded()
+        radius = max(size.width * 0.52, coverSize * 1.5)
+        eyeDistance = radius * 2.6
+        maxAngle = .pi * 0.47
+        openTurn = 0.28
+        driftTurn = 0.35
+    }
+
+    /// How far the record standing `angle` round the drum is turned from
+    /// facing you spine-on.
+    public func turn(at angle: Double) -> Double {
+        // Opens within the first record's worth of angle, eased so it
+        // settles rather than stopping dead.
+        let firstRecord = Double(pitch / radius)
+        let opening = sin(min(abs(angle) / firstRecord, 1) * .pi / 2)
+        let magnitude = openTurn * opening + driftTurn * abs(angle)
+        return angle < 0 ? -magnitude : magnitude
+    }
+
+    /// The scroll offset at which record `index` stands in the middle.
+    public func offset(centering index: Int) -> CGFloat { CGFloat(index) * pitch }
+
+    /// The record nearest the middle at `offset`.
+    public func centeredIndex(at offset: CGFloat, count: Int) -> Int {
+        guard count > 0 else { return 0 }
+        return min(max(Int((offset / pitch).rounded()), 0), count - 1)
+    }
+
+    /// How far round the drum record `index` stands, in radians: negative
+    /// to the left of the middle, positive to the right.
+    public func angle(of index: Int, offset: CGFloat) -> Double {
+        Double((CGFloat(index) * pitch - offset) / radius)
+    }
+
+    /// The records worth drawing at `offset`, middle outward is not implied.
+    public func visibleRange(offset: CGFloat, count: Int) -> Range<Int> {
+        guard count > 0 else { return 0..<0 }
+        let reach = CGFloat(maxAngle) * radius / pitch
+        let center = offset / pitch
+        let lower = max(Int((center - reach).rounded(.down)), 0)
+        let upper = min(Int((center + reach).rounded(.up)) + 1, count)
+        return lower < upper ? lower..<upper : 0..<0
+    }
+
+    /// One point of the record standing `angle` round the drum: `inward`
+    /// from its spine toward the axis, `across` its thickness and `y` up
+    /// from the middle, projected onto the screen. The spine sits on the
+    /// drum; the record itself is turned by `turn(at:)` about the spine.
+    func project(angle: Double, inward: CGFloat, across: CGFloat, y: CGFloat) -> CGPoint {
+        let turn = turn(at: angle)
+        let spineX = radius * CGFloat(sin(angle))
+        // The front of the drum is the screen plane, z = 0; everything else
+        // is behind it.
+        let spineZ = radius * CGFloat(cos(angle)) - radius
+        let sine = CGFloat(sin(turn)), cosine = CGFloat(cos(turn))
+        let x = spineX - inward * sine + across * cosine
+        let z = spineZ - inward * cosine - across * sine
+        let scale = eyeDistance / (eyeDistance - z)
+        return CGPoint(x: size.width / 2 + x * scale, y: size.height / 2 - y * scale)
+    }
+
+    /// The four screen corners of record `index`'s spine: top-left,
+    /// top-right, bottom-right, bottom-left as you read it.
+    public func spine(angle: Double) -> Quad {
+        let half = thickness / 2, top = coverSize / 2
+        return Quad(
+            project(angle: angle, inward: 0, across: -half, y: top),
+            project(angle: angle, inward: 0, across: half, y: top),
+            project(angle: angle, inward: 0, across: half, y: -top),
+            project(angle: angle, inward: 0, across: -half, y: -top))
+    }
+
+    /// The four screen corners of the cover face that looks toward the
+    /// middle of the shelf, ordered so the artwork reads the right way round
+    /// on both sides.
+    public func cover(angle: Double) -> Quad {
+        let top = coverSize / 2
+        // Left of the middle the face on the drum's forward side looks at
+        // you, and its spine edge is on the left; right of it, the other.
+        let side: CGFloat = angle < 0 ? thickness / 2 : -thickness / 2
+        let (left, right): (CGFloat, CGFloat) = angle < 0 ? (0, coverSize) : (coverSize, 0)
+        return Quad(
+            project(angle: angle, inward: left, across: side, y: top),
+            project(angle: angle, inward: right, across: side, y: top),
+            project(angle: angle, inward: right, across: side, y: -top),
+            project(angle: angle, inward: left, across: side, y: -top))
+    }
+
+    /// Four corners on the screen, clockwise from the top left.
+    public struct Quad: Equatable, Sendable {
+        public var topLeft, topRight, bottomRight, bottomLeft: CGPoint
+
+        public init(_ topLeft: CGPoint, _ topRight: CGPoint,
+                    _ bottomRight: CGPoint, _ bottomLeft: CGPoint) {
+            self.topLeft = topLeft
+            self.topRight = topRight
+            self.bottomRight = bottomRight
+            self.bottomLeft = bottomLeft
+        }
+
+        /// Whether `point` lies inside. The quads are convex, so the point
+        /// is inside when it is on the same side of every edge.
+        public func contains(_ point: CGPoint) -> Bool {
+            let corners = [topLeft, topRight, bottomRight, bottomLeft]
+            var sign: CGFloat = 0
+            for i in 0..<4 {
+                let a = corners[i], b = corners[(i + 1) % 4]
+                let cross = (b.x - a.x) * (point.y - a.y) - (b.y - a.y) * (point.x - a.x)
+                if cross == 0 { continue }
+                if sign == 0 { sign = cross } else if (sign > 0) != (cross > 0) { return false }
+            }
+            return sign != 0
+        }
+
+        /// The projective transform that draws a `size` view, laid out at
+        /// the origin, onto these corners. SwiftUI applies a
+        /// `ProjectionTransform` to row vectors, so this is the transpose
+        /// of the usual square-to-quad matrix (Heckbert, 1989), with the
+        /// view's own size divided out first.
+        public func transform(from size: CGSize) -> ProjectionTransform {
+            let (x0, y0) = (topLeft.x, topLeft.y), (x1, y1) = (topRight.x, topRight.y)
+            let (x2, y2) = (bottomRight.x, bottomRight.y), (x3, y3) = (bottomLeft.x, bottomLeft.y)
+            let dx3 = x0 - x1 + x2 - x3, dy3 = y0 - y1 + y2 - y3
+            var a, b, c, d, e, f, g, h: CGFloat
+            if abs(dx3) < 1e-9 && abs(dy3) < 1e-9 {
+                (a, b, c, d, e, f, g, h) = (x1 - x0, x3 - x0, x0, y1 - y0, y3 - y0, y0, 0, 0)
+            } else {
+                let dx1 = x1 - x2, dx2 = x3 - x2, dy1 = y1 - y2, dy2 = y3 - y2
+                let det = dx1 * dy2 - dx2 * dy1
+                g = (dx3 * dy2 - dx2 * dy3) / det
+                h = (dx1 * dy3 - dx3 * dy1) / det
+                a = x1 - x0 + g * x1
+                b = x3 - x0 + h * x3
+                c = x0
+                d = y1 - y0 + g * y1
+                e = y3 - y0 + h * y3
+                f = y0
+            }
+            let w = max(size.width, 1), ht = max(size.height, 1)
+            var t = ProjectionTransform()
+            t.m11 = a / w;  t.m12 = d / w;  t.m13 = g / w
+            t.m21 = b / ht; t.m22 = e / ht; t.m23 = h / ht
+            t.m31 = c;      t.m32 = f;      t.m33 = 1
+            return t
+        }
+    }
+}
+
+// MARK: - Spine
+
+/// What a record's spine says, and its colour.
+public struct RecordSpine: Equatable, Sendable {
+    public var title: String
+    public var subtitle: String
+    /// The small print at the foot of the spine: a catalog number, a year.
+    public var footer: String?
+    public var color: Color?
+
+    public init(title: String, subtitle: String, footer: String? = nil, color: Color? = nil) {
+        self.title = title
+        self.subtitle = subtitle
+        self.footer = footer
+        self.color = color
+    }
+}
+
+// MARK: - Shelf
+
+/// A library flipped through like a record bin: covers on a turning drum,
+/// spines out, the one in the middle facing you. See `RecordShelfGeometry`.
+///
+/// Needs `onScrollGeometryChange` (macOS 15, iOS 18) to follow the scroll.
+///
+/// Scrolling is a real, invisible `ScrollView` of one empty slot per record,
+/// so it gets the platform's momentum, trackpad and scroll-to for free. The
+/// records are drawn over it from its offset, nearest the middle on top:
+/// something a stack of rotated views inside the scroll view can't do,
+/// since a stack always draws its later views over its earlier ones.
+@available(macOS 15, iOS 18, *)
+public struct RecordShelf<Item: Identifiable, Cover: View>: View {
+    var items: [Item]
+    var spine: (Item) -> RecordSpine
+    /// A label floated over the first record of each run that shares it: a
+    /// month for records by date added, a letter for A–Z.
+    var section: (Item) -> String?
+    var cover: (Item) -> Cover
+    var open: (Item) -> Void
+    var accessibilityLabel: (Item) -> String
+    /// Set to scroll a record to the middle; cleared once it is under way.
+    @Binding var target: Item.ID?
+    /// The record in the middle, kept up to date while scrolling and
+    /// returned to when the shelf is built again, as after opening a record
+    /// and coming back.
+    @Binding var position: Item.ID?
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var offset: CGFloat = 0
+    @FocusState private var isFocused: Bool
+
+    public init(items: [Item],
+                target: Binding<Item.ID?>,
+                position: Binding<Item.ID?> = .constant(nil),
+                spine: @escaping (Item) -> RecordSpine,
+                section: @escaping (Item) -> String? = { _ in nil },
+                accessibilityLabel: @escaping (Item) -> String,
+                open: @escaping (Item) -> Void,
+                @ViewBuilder cover: @escaping (Item) -> Cover) {
+        self.items = items
+        self._target = target
+        self._position = position
+        self.spine = spine
+        self.section = section
+        self.accessibilityLabel = accessibilityLabel
+        self.open = open
+        self.cover = cover
+    }
+
+    public var body: some View {
+        GeometryReader { proxy in
+            let geometry = RecordShelfGeometry(size: proxy.size)
+            ScrollViewReader { scroller in
+                ZStack {
+                    records(geometry)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                    scrollSurface(geometry)
+                }
+                .coordinateSpace(name: Self.space)
+                .focusable()
+                .focusEffectDisabled()
+                .focused($isFocused)
+                .onKeyPress(.leftArrow) { step(-1, geometry, scroller); return .handled }
+                .onKeyPress(.rightArrow) { step(1, geometry, scroller); return .handled }
+                .onKeyPress(.return) { openCentered(geometry); return .handled }
+                .onKeyPress(.space) { openCentered(geometry); return .handled }
+                .task {
+                    // After the first layout: before it, the lazy stack has
+                    // no slots to scroll to, and the scroll is dropped.
+                    try? await Task.sleep(for: .milliseconds(50))
+                    if let position, let index = items.firstIndex(where: { $0.id == position }) {
+                        scroller.scrollTo(index, anchor: .center)
+                    }
+                }
+                .onChange(of: geometry.centeredIndex(at: offset, count: items.count)) { _, index in
+                    if items.indices.contains(index) { position = items[index].id }
+                }
+                .onChange(of: target) { _, _ in
+                    guard let target, let index = items.firstIndex(where: { $0.id == target })
+                    else { return }
+                    withAnimation(reduceMotion ? nil : .smooth(duration: 0.9)) {
+                        scroller.scrollTo(index, anchor: .center)
+                    }
+                    self.target = nil
+                }
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("Album shelf")
+                .accessibilityValue(centeredLabel(geometry))
+                .accessibilityAddTraits(.isButton)
+                .accessibilityAction { openCentered(geometry) }
+                .accessibilityAdjustableAction { direction in
+                    switch direction {
+                    case .increment: step(1, geometry, scroller)
+                    case .decrement: step(-1, geometry, scroller)
+                    @unknown default: break
+                    }
+                }
+            }
+        }
+        .clipped()
+    }
+
+    private static var space: String { "RecordShelf" }
+
+    // MARK: Scrolling
+
+    /// One empty slot per record, padded so the first and last can reach the
+    /// middle. Lazy, so a library of thousands builds only a screenful.
+    private func scrollSurface(_ geometry: RecordShelfGeometry) -> some View {
+        let inset = max(geometry.size.width / 2 - geometry.pitch / 2, 0)
+        return ScrollView(.horizontal, showsIndicators: false) {
+            LazyHStack(spacing: 0) {
+                ForEach(items.indices, id: \.self) { index in
+                    Color.clear
+                        .frame(width: geometry.pitch, height: geometry.size.height)
+                        .id(index)
+                }
+            }
+            .padding(.horizontal, inset)
+            .contentShape(Rectangle())
+            .onTapGesture(coordinateSpace: .named(Self.space)) { location in
+                isFocused = true
+                if let item = item(at: location, geometry) { open(item) }
+            }
+        }
+        .onScrollGeometryChange(for: CGFloat.self) { scroll in
+            scroll.contentOffset.x + scroll.contentInsets.leading
+        } action: { _, new in
+            offset = new
+        }
+    }
+
+    private func step(_ delta: Int, _ geometry: RecordShelfGeometry, _ scroller: ScrollViewProxy) {
+        guard !items.isEmpty else { return }
+        let next = min(max(geometry.centeredIndex(at: offset, count: items.count) + delta, 0),
+                       items.count - 1)
+        withAnimation(reduceMotion ? nil : .smooth(duration: 0.3)) {
+            scroller.scrollTo(next, anchor: .center)
+        }
+    }
+
+    private func openCentered(_ geometry: RecordShelfGeometry) {
+        guard !items.isEmpty else { return }
+        open(items[geometry.centeredIndex(at: offset, count: items.count)])
+    }
+
+    private func centeredLabel(_ geometry: RecordShelfGeometry) -> String {
+        guard !items.isEmpty else { return "Empty" }
+        return accessibilityLabel(items[geometry.centeredIndex(at: offset, count: items.count)])
+    }
+
+    /// The front-most record under `point`: the one nearest the middle wins
+    /// where records overlap, as it is the one drawn on top.
+    private func item(at point: CGPoint, _ geometry: RecordShelfGeometry) -> Item? {
+        geometry.visibleRange(offset: offset, count: items.count)
+            .map { ($0, geometry.angle(of: $0, offset: offset)) }
+            .filter { abs($0.1) <= geometry.maxAngle }
+            .sorted { abs($0.1) < abs($1.1) }
+            .first { _, angle in
+                geometry.cover(angle: angle).contains(point)
+                    || geometry.spine(angle: angle).contains(point)
+            }
+            .map { items[$0.0] }
+    }
+
+    // MARK: Drawing
+
+    private func records(_ geometry: RecordShelfGeometry) -> some View {
+        let range = geometry.visibleRange(offset: offset, count: items.count)
+        return ZStack(alignment: .topLeading) {
+            Color.clear
+            ForEach(Array(range), id: \.self) { index in
+                let angle = geometry.angle(of: index, offset: offset)
+                if abs(angle) <= geometry.maxAngle {
+                    let item = items[index]
+                    record(item, angle: angle, geometry)
+                        .zIndex(-abs(angle))
+                    if let label = section(item),
+                       index == 0 || section(items[index - 1]) != label,
+                       abs(angle) < geometry.maxAngle * 0.85 {
+                        sectionLabel(label, at: geometry.spine(angle: angle).topLeft, angle: angle)
+                            .zIndex(10)
+                    }
+                }
+            }
+        }
+        .frame(width: geometry.size.width, height: geometry.size.height)
+    }
+
+    @ViewBuilder
+    private func record(_ item: Item, angle: Double, _ geometry: RecordShelfGeometry) -> some View {
+        let coverSize = CGSize(width: geometry.coverSize, height: geometry.coverSize)
+        let spineSize = CGSize(width: geometry.thickness, height: geometry.coverSize)
+        let turn = abs(sin(geometry.turn(at: angle)))
+        let details = spine(item)
+
+        // A face turned edge-on catches less light; the far ones fade out
+        // into the dark instead of stopping at a hard edge.
+        let shade = 0.5 * (1 - turn) + 0.05 + 0.25 * abs(angle) / geometry.maxAngle
+        let fade = max(0, min(1, (geometry.maxAngle - abs(angle)) / 0.25))
+
+        ZStack(alignment: .topLeading) {
+            cover(item)
+                .frame(width: coverSize.width, height: coverSize.height)
+                .clipped()
+                .overlay(Color.black.opacity(shade))
+                .projectionEffect(geometry.cover(angle: angle).transform(from: coverSize))
+
+            SpineFace(spine: details, size: spineSize)
+                .overlay(Color.black.opacity(0.35 * turn))
+                .projectionEffect(geometry.spine(angle: angle).transform(from: spineSize))
+        }
+        .opacity(fade)
+    }
+
+    private func sectionLabel(_ text: String, at point: CGPoint, angle: Double) -> some View {
+        Text(text.uppercased())
+            .font(.system(size: 15, weight: .bold, design: .monospaced))
+            .tracking(1)
+            .foregroundStyle(.white.opacity(0.9 - abs(angle) * 0.5))
+            .fixedSize()
+            .offset(x: point.x - 6, y: point.y - 34)
+    }
+}
+
+/// A spine: the record's colour with its names read top to bottom, and the
+/// small print at the foot.
+private struct SpineFace: View {
+    @Environment(\.self) private var environment
+    var spine: RecordSpine
+    var size: CGSize
+
+    /// Dark type on a pale spine, white on the rest.
+    private func ink(on color: Color) -> Color {
+        let c = color.resolve(in: environment)
+        let luminance = 0.2126 * c.red + 0.7152 * c.green + 0.0722 * c.blue
+        return luminance > 0.6 ? Color(white: 0.1) : .white
+    }
+
+    var body: some View {
+        let base = spine.color ?? Color(white: 0.18)
+        ZStack {
+            base
+            LinearGradient(colors: [.white.opacity(0.08), .clear, .black.opacity(0.25)],
+                           startPoint: .leading, endPoint: .trailing)
+            // Laid out along the spine's length, then turned to run down it.
+            HStack(spacing: 0) {
+                Text(spine.subtitle).fontWeight(.bold).lineLimit(1).layoutPriority(1)
+                Text("  •  ")
+                Text(spine.title).lineLimit(1).truncationMode(.tail)
+                Spacer(minLength: 12)
+                if let footer = spine.footer {
+                    Text(footer)
+                        .font(.system(size: size.width * 0.4, design: .monospaced))
+                        .opacity(0.75)
+                        .lineLimit(1)
+                }
+            }
+            .font(.system(size: size.width * 0.48, weight: .medium))
+            .foregroundStyle(ink(on: base))
+            .padding(.horizontal, size.width * 0.5)
+            .frame(width: size.height, height: size.width)
+            .rotationEffect(.degrees(90))
+        }
+        .frame(width: size.width, height: size.height)
+        .clipped()
+    }
+}
+

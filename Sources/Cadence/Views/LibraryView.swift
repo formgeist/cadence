@@ -24,10 +24,19 @@ struct LibraryView: View {
                 if model.isInitialLoading {
                     SkeletonAlbumGrid()
                 } else {
-                    // Brings its own scroll view: the column count depends on
-                    // the width, which needs a GeometryReader outside the
-                    // scrolling.
-                    AlbumGrid(albums: model.albums, scrollAnchor: $model.libraryAlbumGridScrollAnchor)
+                    switch model.libraryAlbumLayout {
+                    case .grid:
+                        // Brings its own scroll view: the column count depends on
+                        // the width, which needs a GeometryReader outside the
+                        // scrolling.
+                        AlbumGrid(albums: model.albums, scrollAnchor: $model.libraryAlbumGridScrollAnchor)
+                    case .shelf:
+                        if #available(macOS 15, *) {
+                            AlbumShelf(albums: model.albums, sort: model.albumSort)
+                        } else {
+                            AlbumGrid(albums: model.albums, scrollAnchor: $model.libraryAlbumGridScrollAnchor)
+                        }
+                    }
                 }
             case .artists:
                 if model.isInitialLoading {
@@ -90,6 +99,10 @@ struct LibraryView: View {
                     && !model.isInitialLoading
                     && !(model.tab == .playlists && model.playlists.isEmpty) {
                     LibraryActionsMenu()
+                }
+                if model.tab == .albums && !model.isInitialLoading
+                    && AppModel.LibraryAlbumLayout.offered.count > 1 {
+                    LibraryAlbumLayoutPicker(layout: $model.libraryAlbumLayout)
                 }
                 if model.isInitialLoading {
                     RoundedRectangle(cornerRadius: 4, style: .continuous)
@@ -190,7 +203,10 @@ private struct LibraryActionsMenu: View {
 
     /// Cards in the grid are sized by the zoom, which only the album-sized
     /// grids have.
-    private var hasZoom: Bool { [.albums, .playlists, .memories].contains(model.tab) }
+    private var hasZoom: Bool {
+        [.albums, .playlists, .memories].contains(model.tab)
+            && !(model.tab == .albums && model.libraryAlbumLayout == .shelf)
+    }
 
     var body: some View {
         @Bindable var model = model

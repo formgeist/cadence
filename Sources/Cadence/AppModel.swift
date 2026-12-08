@@ -84,6 +84,28 @@ final class AppModel {
         }
     }
 
+    /// How the Albums tab shows the library: the cover grid, or the record
+    /// shelf you flip through like a bin. See `AlbumShelf`.
+    enum LibraryAlbumLayout: String, CaseIterable, Identifiable {
+        case grid, shelf
+
+        var id: String { rawValue }
+
+        var systemImage: String {
+            switch self {
+            case .grid: "square.grid.2x2"
+            case .shelf: "books.vertical"
+            }
+        }
+
+        var help: String {
+            switch self {
+            case .grid: "Show albums as a grid"
+            case .shelf: "Flip through albums on a shelf"
+            }
+        }
+    }
+
     /// How an artist page shows their albums. `list` stacks each record with
     /// its full tracklist; `grid` is the cover grid the Albums tab uses.
     enum ArtistAlbumLayout: String, CaseIterable, Identifiable {
@@ -158,6 +180,8 @@ final class AppModel {
     /// restore the wrong grid's scroll position after a detour through the
     /// other.
     var libraryAlbumGridScrollAnchor: Album.Key?
+    /// The record in the middle of the Albums tab's shelf. See `AlbumShelf`.
+    var libraryAlbumShelfPosition: Album.Key?
     var artistAlbumGridScrollAnchor: Album.Key?
 
     /// The genre scrolled to the top of the Genres grid, and the album at the
@@ -316,6 +340,12 @@ final class AppModel {
             guard oldValue != artistSort else { return }
             settings.set(artistSort.rawValue, forKey: .artistSort)
             sortArtists()
+        }
+    }
+    var libraryAlbumLayout: LibraryAlbumLayout = .grid {
+        didSet {
+            guard oldValue != libraryAlbumLayout else { return }
+            settings.set(libraryAlbumLayout.rawValue, forKey: .libraryAlbumLayout)
         }
     }
     var artistAlbumLayout: ArtistAlbumLayout = .list {
@@ -502,6 +532,10 @@ final class AppModel {
         }
         if let raw = settings.string(forKey: .playlistSort), let restored = LibrarySort(rawValue: raw) {
             playlistSort = restored
+        }
+        if let raw = settings.string(forKey: .libraryAlbumLayout),
+           let restored = LibraryAlbumLayout(rawValue: raw) {
+            libraryAlbumLayout = restored
         }
         if let raw = settings.string(forKey: .artistAlbumLayout),
            let restored = ArtistAlbumLayout(rawValue: raw) {
