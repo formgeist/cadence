@@ -91,6 +91,34 @@ struct LibraryRevisionTests {
         }
     }
 
+    @Test("Catalog edits move the revision")
+    func catalogs() async throws {
+        try await withStore { store in
+            var catalog = Catalog(name: "ECM", definition: .init(rules: [
+                CatalogRule(field: .label, text: "ECM"),
+            ]))
+            let created = try await moves(store) { try await store.saveCatalog(catalog) }
+            #expect(created)
+            catalog.name = "ECM Records"
+            let changed = try await moves(store) { try await store.saveCatalog(catalog) }
+            #expect(changed)
+            let deleted = try await moves(store) { try await store.deleteCatalog(catalog.id) }
+            #expect(deleted)
+        }
+    }
+
+    @Test("Writing a memory does not move the revision: memories are not shared")
+    func memories() async throws {
+        try await withStore { store in
+            let track = makeTrack("Morning Static")
+            try await store.upsert([track])
+            let moved = try await moves(store) {
+                try await store.saveMemory(Memory(subject: .init(track: track), text: "Rain on the roof"))
+            }
+            #expect(!moved)
+        }
+    }
+
     @Test("Playing a song does not move the revision")
     func plays() async throws {
         try await withStore { store in

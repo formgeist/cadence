@@ -379,6 +379,21 @@ public enum Migrations {
             }
         }
 
+        // Catalogs are shared too (`getCadenceCatalogs`), so making,
+        // changing or deleting one moves the revision, and a paired device
+        // sees the new rules' albums without anything else changing.
+        migrator.registerMigration("v19-catalog-revision") { db in
+            for event in ["INSERT", "UPDATE", "DELETE"] {
+                try db.execute(sql: """
+                    CREATE TRIGGER catalog_\(event.lowercased())_revision
+                    AFTER \(event) ON catalog
+                    BEGIN
+                        UPDATE libraryRevision SET value = value + 1 WHERE id = 1;
+                    END
+                    """)
+            }
+        }
+
         return migrator
     }
 
