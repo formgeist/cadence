@@ -78,21 +78,40 @@ struct RecordShelfHitTests {
         #expect(quad.contains(middle), "\(quad)")
     }
 
-    @Test("An opened record shows more of its cover, nearer, and its neighbours make room",
-          arguments: [-0.5, 0.0, 0.4])
-    func reveal(angle: Double) {
-        func width(_ q: RecordShelfGeometry.Quad) -> CGFloat { abs(q.topRight.x - q.topLeft.x) }
-        func height(_ q: RecordShelfGeometry.Quad) -> CGFloat { q.bottomLeft.y - q.topLeft.y }
-        let resting = geometry.cover(geometry.pose(angle: angle))
+    @Test("An opened record turns its cover flat to you, inside the shelf",
+          arguments: [-1.2, -0.5, 0.0, 0.4, 1.2])
+    func opensFlat(angle: Double) {
         let opened = geometry.cover(geometry.pose(angle: angle, reveal: 1))
-        #expect(width(opened) > width(resting) * 1.5)
-        #expect(height(opened) > height(resting))
+        let width = opened.maxX - opened.minX
+        let height = opened.bottomLeft.y - opened.topLeft.y
+        #expect(abs(width - height) < 1, "\(opened)")
+        #expect(abs(opened.topLeft.y - opened.topRight.y) < 1)
+        #expect(opened.minX >= 0 && opened.maxX <= geometry.size.width)
+    }
 
-        // The cover swings toward the middle, so that side parts the most.
-        let towardCover = angle < 0 ? 6 : 4, awayFromCover = angle < 0 ? 4 : 6
-        let toward = geometry.parting(of: towardCover, from: 5, openedAngle: angle)
-        let away = geometry.parting(of: awayFromCover, from: 5, openedAngle: angle)
-        #expect(abs(toward) > abs(away))
+    @Test("The records beside an opened one stand clear of its cover",
+          arguments: [-1.0, -0.4, -0.05, 0.0, 0.3, 0.9])
+    func neighboursClear(angle: Double) {
+        let opened = geometry.cover(geometry.pose(angle: angle, reveal: 1))
+        let step = Double(geometry.pitch / geometry.radius)
+        for (index, side) in [(4, -1.0), (6, 1.0)] {
+            let shift = geometry.parting(of: index, from: 5, openedAngle: angle)
+            let at = angle + side * step + shift
+            guard abs(at) <= geometry.maxAngle else { continue }
+            let pose = geometry.pose(angle: at, fold: 1)
+            let xs = geometry.cover(pose).xs + geometry.spine(pose).xs
+            if side > 0 { #expect(xs.min()! >= opened.maxX, "right of \(angle)") }
+            else { #expect(xs.max()! <= opened.minX, "left of \(angle)") }
+        }
         #expect(geometry.parting(of: 5, from: 5, openedAngle: angle) == 0)
+    }
+
+    @Test("Tilt tips an opened cover without moving its centre far")
+    func tilt() {
+        let flat = geometry.cover(geometry.pose(angle: 0.2, reveal: 1))
+        let tipped = geometry.cover(geometry.pose(angle: 0.2, reveal: 1, tilt: CGPoint(x: 1, y: 0)))
+        #expect(flat != tipped)
+        let centre = { (q: RecordShelfGeometry.Quad) in (q.minX + q.maxX) / 2 }
+        #expect(abs(centre(flat) - centre(tipped)) < geometry.coverSize * 0.05)
     }
 }
