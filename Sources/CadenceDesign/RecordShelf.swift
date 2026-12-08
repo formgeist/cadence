@@ -267,6 +267,16 @@ public struct RecordShelfGeometry: Equatable, Sendable {
     public func spine(angle: Double) -> Quad { spine(pose(angle: angle)) }
     public func cover(angle: Double) -> Quad { cover(pose(angle: angle)) }
 
+    /// Where the Play button sits on an opened cover: its lower-right
+    /// corner, inset a little.
+    public func playButton(on cover: Quad) -> CGRect {
+        let size = min(max(coverSize * 0.16, 36), 52)
+        let inset = coverSize * 0.05
+        let bottom = max(cover.bottomLeft.y, cover.bottomRight.y)
+        return CGRect(x: cover.maxX - inset - size, y: bottom - inset - size,
+                      width: size, height: size)
+    }
+
     /// Four corners on the screen, clockwise from the top left.
     public struct Quad: Equatable, Sendable {
         public var topLeft, topRight, bottomRight, bottomLeft: CGPoint
@@ -379,6 +389,8 @@ public struct RecordShelf<Item: Identifiable, Cover: View>: View {
     var section: (Item) -> String?
     var cover: (Item) -> Cover
     var open: (Item) -> Void
+    /// Plays a record from its opened cover's Play button; no button when nil.
+    var play: ((Item) -> Void)?
     var accessibilityLabel: (Item) -> String
     /// Called as the shelf nears its last record, to load more.
     var onReachEnd: (() -> Void)?
@@ -421,6 +433,7 @@ public struct RecordShelf<Item: Identifiable, Cover: View>: View {
                 section: @escaping (Item) -> String? = { _ in nil },
                 accessibilityLabel: @escaping (Item) -> String,
                 open: @escaping (Item) -> Void,
+                play: ((Item) -> Void)? = nil,
                 revealsOnTap: Bool = RecordShelfDefaults.revealsOnTap,
                 coverShare: CGFloat = 0.62,
                 onReachEnd: (() -> Void)? = nil,
@@ -435,6 +448,7 @@ public struct RecordShelf<Item: Identifiable, Cover: View>: View {
         self.section = section
         self.accessibilityLabel = accessibilityLabel
         self.open = open
+        self.play = play
         self.cover = cover
     }
 
@@ -488,6 +502,13 @@ public struct RecordShelf<Item: Identifiable, Cover: View>: View {
                 .accessibilityValue(centeredLabel(geometry))
                 .accessibilityAddTraits(.isButton)
                 .accessibilityAction { openCentered(geometry) }
+                .accessibilityActions {
+                    if let play, !items.isEmpty {
+                        Button("Play") {
+                            play(items[geometry.centeredIndex(at: offset, count: items.count)])
+                        }
+                    }
+                }
                 .accessibilityAdjustableAction { direction in
                     switch direction {
                     case .increment: step(1, geometry, scroller)
@@ -528,6 +549,14 @@ public struct RecordShelf<Item: Identifiable, Cover: View>: View {
             .contentShape(Rectangle())
             .onTapGesture(coordinateSpace: .named(Self.space)) { location in
                 isFocused = true
+                if let play, let goal = live.motion.goal, items.indices.contains(goal),
+                   live.motion.state(at: now()).progress > 0.9 {
+                    let pose = geometry.pose(angle: geometry.angle(of: goal, offset: live.value), reveal: 1)
+                    if geometry.playButton(on: geometry.cover(pose)).insetBy(dx: -8, dy: -8).contains(location) {
+                        play(items[goal])
+                        return
+                    }
+                }
                 let index = index(at: location, geometry)
                 if revealsOnTap && index != live.motion.goal {
                     hover(index)
@@ -684,8 +713,30 @@ public struct RecordShelf<Item: Identifiable, Cover: View>: View {
                     }
                 }
             }
+            if play != nil, let opened = layout.opened, items.indices.contains(opened) {
+                let (angle, reveal, fold) = layout.target(opened, geometry, offset: offset)
+                let rect = geometry.playButton(
+                    on: geometry.cover(geometry.pose(angle: angle, reveal: reveal, fold: fold)))
+                playButton(size: rect.width)
+                    .position(x: rect.midX, y: rect.midY)
+                    .opacity(min(max((reveal - 0.75) / 0.25, 0), 1))
+                    .zIndex(200)
+            }
         }
         .frame(width: geometry.size.width, height: geometry.size.height)
+    }
+
+    /// Drawn only: taps on it are found by the scroll surface's tap.
+    private func playButton(size: CGFloat) -> some View {
+        ZStack {
+            Circle().fill(Tokens.Palette.accent)
+            Image(systemName: "play.fill")
+                .font(.system(size: size * 0.36, weight: .bold))
+                .foregroundStyle(.white)
+                .offset(x: size * 0.04)
+        }
+        .frame(width: size, height: size)
+        .shadow(color: .black.opacity(0.35), radius: size * 0.25, y: size * 0.15)
     }
 
 

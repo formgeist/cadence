@@ -9,6 +9,7 @@ import CadenceCore
 struct AlbumShelf: View {
     @Environment(AppModel.self) private var model
     @Environment(ArtworkLoader.self) private var loader
+    @Environment(PlaybackController.self) private var playback
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var albums: [Album]
     var sort: AppModel.LibrarySort
@@ -28,7 +29,8 @@ struct AlbumShelf: View {
             },
             section: section,
             accessibilityLabel: { "\($0.title), \($0.albumArtist)" },
-            open: { model.show(.album($0.key)) }
+            open: { model.show(.album($0.key)) },
+            play: { playback.play($0) }
         ) { album in
             ArtworkView(artworkID: album.artworkID,
                         caption: album.artworkID == nil ? "NO COVER ART" : nil,
