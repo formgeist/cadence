@@ -89,21 +89,60 @@ struct RecordShelfHitTests {
         #expect(opened.minX >= 0 && opened.maxX <= geometry.size.width)
     }
 
-    @Test("The records beside an opened one stand clear of its cover",
+    @Test("The records beside an opened one stand clear of it all through its swing",
           arguments: [-1.0, -0.4, -0.05, 0.0, 0.3, 0.9])
     func neighboursClear(angle: Double) {
-        let opened = geometry.cover(geometry.pose(angle: angle, reveal: 1))
         let step = Double(geometry.pitch / geometry.radius)
-        for (index, side) in [(4, -1.0), (6, 1.0)] {
-            let shift = geometry.parting(of: index, from: 5, openedAngle: angle)
-            let at = angle + side * step + shift
-            guard abs(at) <= geometry.maxAngle else { continue }
-            let pose = geometry.pose(angle: at, fold: 1)
-            let xs = geometry.cover(pose).xs + geometry.spine(pose).xs
-            if side > 0 { #expect(xs.min()! >= opened.maxX, "right of \(angle)") }
-            else { #expect(xs.max()! <= opened.minX, "left of \(angle)") }
+        for reveal in stride(from: 0.0, through: 1.0, by: 0.05) {
+            let pose = geometry.pose(angle: angle, reveal: reveal)
+            let opened = geometry.cover(pose).xs + geometry.spine(pose).xs
+            for side in [-1.0, 1.0] {
+                let shift = geometry.parting(of: 5 + Int(side), from: 5, openedAngle: angle)
+                for k in 1...4 {
+                    let at = angle + side * Double(k) * step + shift
+                    guard abs(at) <= geometry.maxAngle else { continue }
+                    let neighbour = geometry.pose(angle: at, fold: 1)
+                    let xs = geometry.cover(neighbour).xs + geometry.spine(neighbour).xs
+                    if side > 0 { #expect(xs.min()! >= opened.max()!, "\(angle) +\(k) at \(reveal)") }
+                    else { #expect(xs.max()! <= opened.min()!, "\(angle) -\(k) at \(reveal)") }
+                }
+            }
         }
         #expect(geometry.parting(of: 5, from: 5, openedAngle: angle) == 0)
+    }
+
+    @Test("Records at rest never pass through one another, wherever the shelf stops",
+          arguments: [1064.0, 1200.0, 800.0])
+    func restingApart(width: Double) {
+        let geometry = RecordShelfGeometry(size: CGSize(width: width, height: 678))
+        let r = Double(geometry.radius), c = Double(geometry.coverSize)
+        // Seen from above: each record a line from its spine back along its cover.
+        func segment(_ angle: Double) -> (CGPoint, CGPoint) {
+            let turn = geometry.turn(at: angle)
+            let spine = CGPoint(x: r * sin(angle), y: r * cos(angle) - r)
+            return (spine, CGPoint(x: spine.x - c * sin(turn), y: spine.y - c * cos(turn)))
+        }
+        func cross(_ o: CGPoint, _ a: CGPoint, _ b: CGPoint) -> Double {
+            (a.x - o.x) * (b.y - o.y) - (a.y - o.y) * (b.x - o.x)
+        }
+        func intersect(_ p: (CGPoint, CGPoint), _ q: (CGPoint, CGPoint)) -> Bool {
+            let d1 = cross(q.0, q.1, p.0), d2 = cross(q.0, q.1, p.1)
+            let d3 = cross(p.0, p.1, q.0), d4 = cross(p.0, p.1, q.1)
+            return d1 * d2 < 0 && d3 * d4 < 0
+        }
+        for fraction in stride(from: 0.0, to: 1.0, by: 0.05) {
+            let angles = (-12...12).map { (Double($0) - fraction) * Double(geometry.pitch) / r }
+                .filter { abs($0) <= geometry.maxAngle }
+            let lines = angles.map(segment)
+            for i in lines.indices {
+                for j in lines.indices where j > i {
+                    #expect(!intersect(lines[i], lines[j]), "\(angles[i]) and \(angles[j])")
+                }
+                // Nor reaches across the middle into the covers turned the other way.
+                if angles[i] > 0 { #expect(lines[i].1.x >= 0) }
+                if angles[i] < 0 { #expect(lines[i].1.x <= 0) }
+            }
+        }
     }
 
     @Test("Tilt tips an opened cover without moving its centre far")

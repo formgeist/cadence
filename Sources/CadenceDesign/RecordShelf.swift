@@ -117,17 +117,29 @@ public struct RecordShelfGeometry: Equatable, Sendable {
         return side * clearance(openedAngle: openedAngle, side: side)
     }
 
-    /// The least turn of the drum that takes the record next to an opened
-    /// one, on `side`, clear of its cover.
+    /// The least turn of the drum that takes the records beside an opened
+    /// one, on `side`, clear of its cover at every stage of its swing open,
+    /// so it can swing out without passing over or through any of them.
     func clearance(openedAngle: Double, side: Double) -> Double {
-        let opened = cover(pose(angle: openedAngle, reveal: 1))
-        let edge = side > 0 ? opened.maxX + revealMargin : opened.minX - revealMargin
-        let neighbour = openedAngle + side * Double(pitch / radius)
-        func clear(_ shift: Double) -> Bool {
-            let p = pose(angle: neighbour + side * shift, fold: 1)
-            let xs = cover(p).xs + spine(p).xs
-            return side > 0 ? xs.min()! >= edge : xs.max()! <= edge
+        let swing = stride(from: 0.0, through: 1.0, by: 0.125).flatMap { reveal in
+            let p = pose(angle: openedAngle, reveal: reveal)
+            return cover(p).xs + spine(p).xs
         }
+        let edge = side > 0 ? swing.max()! + revealMargin : swing.min()! - revealMargin
+        let step = Double(pitch / radius)
+        func clear(_ shift: Double) -> Bool {
+            // The nearest few: the further ones stand further off, but
+            // their covers reach back toward the middle behind the nearer.
+            for k in 1...4 {
+                let angle = openedAngle + side * (Double(k) * step + shift)
+                guard abs(angle) <= maxAngle + 0.1 else { break }
+                let p = pose(angle: angle, fold: 1)
+                let xs = cover(p).xs + spine(p).xs
+                if side > 0 ? xs.min()! < edge : xs.max()! > edge { return false }
+            }
+            return true
+        }
+        let neighbour = openedAngle + side * step
         if clear(0) { return 0 }
         // Far enough round to be out of sight, at most.
         var low = 0.0, high = max(maxAngle + 0.2 - side * neighbour, 0.05)
@@ -139,17 +151,27 @@ public struct RecordShelfGeometry: Equatable, Sendable {
         return high
     }
 
-    /// How far the record standing `angle` round the drum is turned from
-    /// facing you spine-on.
+    /// How far apart the back edges of the covers stay, as a share of the
+    /// spacing of their spines.
+    public var farSpread: CGFloat { 0.35 }
+
     /// How much of their turn the records beside an opened one give up.
     public var foldAmount: Double { 0.7 }
 
+    /// How far the record standing `angle` round the drum is turned from
+    /// facing you spine-on.
     public func turn(at angle: Double) -> Double {
         // Opens within the first record's worth of angle, eased so it
         // settles rather than stopping dead.
         let firstRecord = Double(pitch / radius)
         let opening = sin(min(abs(angle) / firstRecord, 1) * .pi / 2)
-        let magnitude = openTurn * opening + driftTurn * abs(angle)
+        var magnitude = openTurn * opening + driftTurn * abs(angle)
+        // Never so far that the cover's far edge passes its neighbours': the
+        // far edges keep a share of the spines' own spacing, in the same
+        // order, so no record cuts through the next or across the middle.
+        // Near the middle the records open only as far as that allows.
+        let room = (1 - farSpread) * radius * CGFloat(sin(abs(angle))) / coverSize
+        magnitude = min(magnitude, asin(Double(min(max(room, 0), 1))))
         return angle < 0 ? -magnitude : magnitude
     }
 
@@ -357,11 +379,14 @@ public struct RecordShelf<Item: Identifiable, Cover: View>: View {
     /// SwiftUI keeps the content's closures from an earlier body, which
     /// still see the offset `@State` had then.
     @State private var live = LiveOffset()
-    /// The record under the pointer, swung open to show its cover.
-    @State private var hovered: Int?
-    /// While a tour plays: a hover part-way from one record to another,
-    /// set frame by frame instead of animated.
-    @State private var blend: HoverBlend?
+    /// The record under the pointer, swung open to show its cover, and
+    /// how far through opening or closing it is.
+    @State private var motion = HoverMotion()
+    /// Bumped once a hover has settled, so the timeline that draws its
+    /// motion can stop.
+    @State private var settled = 0
+    /// While a tour plays: its own clock, stepped a frame at a time.
+    @State private var tourTime: Double?
     /// Where the pointer is over the opened cover, -1 to 1 across and down.
     @State private var tilt: CGPoint = .zero
     @FocusState private var isFocused: Bool
@@ -389,7 +414,9 @@ public struct RecordShelf<Item: Identifiable, Cover: View>: View {
             let geometry = RecordShelfGeometry(size: proxy.size)
             ScrollViewReader { scroller in
                 ZStack {
-                    records(geometry)
+                    TimelineView(.animation(paused: isStill)) { context in
+                        records(geometry, at: tourTime ?? context.date.timeIntervalSinceReferenceDate)
+                    }
                         .allowsHitTesting(false)
                         .accessibilityHidden(true)
                     scrollSurface(geometry)
@@ -445,6 +472,14 @@ public struct RecordShelf<Item: Identifiable, Cover: View>: View {
 
     private static var space: String { "RecordShelf" }
 
+    /// The clock hovers run on: the tour's while one plays, else real time.
+    private func now() -> Double { tourTime ?? Date().timeIntervalSinceReferenceDate }
+
+    private var isStill: Bool {
+        _ = settled
+        return tourTime != nil || motion.remaining(at: now()) <= 0
+    }
+
     // MARK: Scrolling
 
     /// One empty slot per record, padded so the first and last can reach the
@@ -487,7 +522,7 @@ public struct RecordShelf<Item: Identifiable, Cover: View>: View {
 
     /// Tips the opened cover toward the pointer as it moves across it.
     private func follow(_ location: CGPoint, _ geometry: RecordShelfGeometry) {
-        guard let opened = live.hovered else { return }
+        guard let opened = live.motion.goal else { return }
         let angle = geometry.angle(of: opened, offset: live.value)
         let quad = geometry.cover(geometry.pose(angle: angle, reveal: 1))
         let top = min(quad.topLeft.y, quad.topRight.y)
@@ -503,39 +538,19 @@ public struct RecordShelf<Item: Identifiable, Cover: View>: View {
     }
 
     private func hover(_ index: Int?) {
-        guard index != live.hovered else { return }
-        live.hovered = index
-        withAnimation(reduceMotion ? nil : .smooth(duration: 0.35)) { hovered = index }
-    }
-
-    /// How far the shelf has turned record `index` and how open it is, as
-    /// the hover is heading: what the pointer is aiming at.
-    private func target(_ index: Int, _ geometry: RecordShelfGeometry,
-                        live: Bool = false) -> (angle: Double, reveal: Double, fold: Double) {
-        let offset = live ? self.live.value : self.offset
-        if let blend {
-            let a = Self.target(index, geometry, offset: offset, hovered: blend.from)
-            let b = Self.target(index, geometry, offset: offset, hovered: blend.to)
-            let t = blend.progress
-            return (a.angle + (b.angle - a.angle) * t, a.reveal + (b.reveal - a.reveal) * t,
-                    a.fold + (b.fold - a.fold) * t)
+        guard index != live.motion.goal else { return }
+        let time = now()
+        var next = live.motion
+        next.aim(at: index, time: time, quick: reduceMotion)
+        live.motion = next
+        motion = next
+        guard tourTime == nil else { return }
+        let wait = next.remaining(at: time)
+        Task { @MainActor in
+            try? await Task.sleep(for: .seconds(wait + 0.05))
+            settled &+= 1
         }
-        return Self.target(index, geometry, offset: offset,
-                           hovered: live ? self.live.hovered : self.hovered)
     }
-
-    private static func target(_ index: Int, _ geometry: RecordShelfGeometry, offset: CGFloat,
-                               hovered: Int?) -> (angle: Double, reveal: Double, fold: Double) {
-        let angle = geometry.angle(of: index, offset: offset)
-        guard let hovered else { return (angle, 0, 0) }
-        let shift = geometry.parting(of: index, from: hovered,
-                                     openedAngle: geometry.angle(of: hovered, offset: offset))
-        return index == hovered ? (angle, 1, 0) : (angle + shift, 0, 1)
-    }
-
-    /// The record drawn on top: the opened one, or while a tour blends from
-    /// one to another, the one it is heading for.
-    private var opened: Int? { blend.map { $0.to ?? $0.from } ?? hovered }
 
     // MARK: Tour
 
@@ -545,20 +560,23 @@ public struct RecordShelf<Item: Identifiable, Cover: View>: View {
         try? await Task.sleep(for: .milliseconds(300))
         let start = geometry.centeredIndex(at: live.value, count: items.count)
         let frames = Int(tour.duration * tour.fps)
+        live.motion = HoverMotion()
+        var previous = -1.0
         for frame in 0...frames {
             let time = Double(frame) / tour.fps
             let at = tour.offset(at: time)
             var transaction = Transaction()
             transaction.disablesAnimations = true
             withTransaction(transaction) {
+                tourTime = time
                 offset = geometry.offset(centering: start) + CGFloat(at) * geometry.pitch
                 live.value = offset
                 tilt = tour.tilt(at: time)
-                blend = tour.hover(at: time).map {
-                    HoverBlend(from: $0.from.map { start + $0 }, to: $0.to.map { start + $0 },
-                               progress: $0.progress)
+                for place in tour.hovers(after: previous, upTo: time) {
+                    hover(place.map { start + $0 })
                 }
             }
+            previous = time
             await tour.frameReady(frame)
         }
         await tour.finished()
@@ -586,10 +604,13 @@ public struct RecordShelf<Item: Identifiable, Cover: View>: View {
     /// The front-most record under `point`: an opened record first, then
     /// the one nearest the middle, the order they are drawn in.
     private func index(at point: CGPoint, _ geometry: RecordShelfGeometry) -> Int? {
-        let hovered = live.hovered
+        // Against the shelf as the hover will settle, not as it stands mid
+        // motion: the pointer aims at where things are going.
+        let hovered = live.motion.goal
+        let layout = ShelfLayout(geometry, offset: live.value, opened: hovered, progress: 1)
         return geometry.visibleRange(offset: live.value, count: items.count)
             .map { index -> (Int, RecordShelfGeometry.Pose) in
-                let (angle, reveal, fold) = target(index, geometry, live: true)
+                let (angle, reveal, fold) = layout.target(index, geometry, offset: live.value)
                 return (index, geometry.pose(angle: angle, reveal: reveal, fold: fold))
             }
             .filter { abs($0.1.angle) <= geometry.maxAngle }
@@ -605,19 +626,21 @@ public struct RecordShelf<Item: Identifiable, Cover: View>: View {
 
     // MARK: Drawing
 
-    private func records(_ geometry: RecordShelfGeometry) -> some View {
+    private func records(_ geometry: RecordShelfGeometry, at time: Double) -> some View {
         let range = geometry.visibleRange(offset: offset, count: items.count)
+        let (opened, progress) = motion.state(at: time)
+        let layout = ShelfLayout(geometry, offset: offset, opened: opened, progress: progress)
         return ZStack(alignment: .topLeading) {
             Color.clear
             ForEach(Array(range), id: \.self) { index in
                 let resting = geometry.angle(of: index, offset: offset)
-                let (angle, reveal, fold) = target(index, geometry)
+                let (angle, reveal, fold) = layout.target(index, geometry, offset: offset)
                 if abs(resting) <= geometry.maxAngle {
                     let item = items[index]
                     RecordFace(geometry: geometry, angle: angle, reveal: reveal, fold: fold,
-                               tilt: index == opened ? tilt : .zero,
+                               tilt: index == layout.opened ? tilt : .zero,
                                spine: spine(item), cover: cover(item))
-                        .zIndex(index == opened ? 100 : -abs(resting))
+                        .zIndex(index == layout.opened && layout.swing > 0 ? 100 : -abs(resting))
                     if let label = section(item),
                        index == 0 || section(items[index - 1]) != label,
                        abs(angle) < geometry.maxAngle * 0.85 {
@@ -654,14 +677,11 @@ private struct RecordFace<Cover: View>: View, @preconcurrency Animatable {
     var spine: RecordSpine
     var cover: Cover
 
-    var animatableData: AnimatablePair<AnimatablePair<Double, Double>,
-                                       AnimatablePair<Double, CGPoint.AnimatableData>> {
-        get { AnimatablePair(AnimatablePair(angle, reveal), AnimatablePair(fold, tilt.animatableData)) }
-        set {
-            (angle, reveal) = (newValue.first.first, newValue.first.second)
-            fold = newValue.second.first
-            tilt.animatableData = newValue.second.second
-        }
+    /// Only the tilt eases on its own; the rest is set every frame from
+    /// the hover's clock, so no record drifts out of its place mid-move.
+    var animatableData: CGPoint.AnimatableData {
+        get { tilt.animatableData }
+        set { tilt.animatableData = newValue }
     }
 
     var body: some View {
@@ -705,10 +725,87 @@ extension EnvironmentValues {
     @Entry public var recordShelfTour: RecordShelfTour? = nil
 }
 
-private struct HoverBlend {
-    var from: Int?
-    var to: Int?
-    var progress: Double
+/// A hover's progress over time, one record at a time: the record that
+/// was open closes all the way before the next one starts to open, so two
+/// half-open covers never meet.
+struct HoverMotion: Equatable {
+    /// The record open or opening, or closing on the way to `goal`.
+    var current: Int?
+    /// The record the pointer is on.
+    var goal: Int?
+    /// How far open `current` was at `start`: 0 shut, 1 open.
+    var progress = 0.0
+    var start = 0.0
+    var openTime = 0.5
+    var closeTime = 0.25
+
+    func state(at time: Double) -> (index: Int?, progress: Double) {
+        let elapsed = max(time - start, 0)
+        if current == goal {
+            guard let current else { return (nil, 0) }
+            return (current, min(progress + elapsed / openTime, 1))
+        }
+        let closing = progress * closeTime
+        if elapsed < closing { return (current, progress - elapsed / closeTime) }
+        guard let goal else { return (nil, 0) }
+        return (goal, min((elapsed - closing) / openTime, 1))
+    }
+
+    /// Seconds until the hover stands still.
+    func remaining(at time: Double) -> Double {
+        let elapsed = max(time - start, 0)
+        let total: Double
+        if current == goal {
+            total = current == nil ? 0 : (1 - progress) * openTime
+        } else {
+            total = progress * closeTime + (goal == nil ? 0 : openTime)
+        }
+        return total - elapsed
+    }
+
+    mutating func aim(at index: Int?, time: Double, quick: Bool) {
+        let (index0, progress0) = state(at: time)
+        current = progress0 > 0 ? index0 : nil
+        progress = current == nil ? 0 : progress0
+        goal = index
+        start = time
+        (openTime, closeTime) = quick ? (0.001, 0.001) : (0.5, 0.25)
+    }
+}
+
+/// Where every record stands while one is opening: first the records on
+/// either side part and close up, leaving room for the whole swing; only
+/// then does the cover swing out into it.
+struct ShelfLayout {
+    var opened: Int?
+    /// How far the cover has swung open, 0 to 1.
+    var swing = 0.0
+    /// How far its neighbours have made room, 0 to 1.
+    var part = 0.0
+    var left = 0.0
+    var right = 0.0
+
+    /// The share of the motion spent making room.
+    static let parting = 0.4
+
+    init(_ geometry: RecordShelfGeometry, offset: CGFloat, opened: Int?, progress: Double) {
+        guard let opened, progress > 0 else { return }
+        func ease(_ t: Double) -> Double { let t = min(max(t, 0), 1); return t * t * (3 - 2 * t) }
+        self.opened = opened
+        part = ease(progress / Self.parting)
+        swing = ease((progress - Self.parting) / (1 - Self.parting))
+        let angle = geometry.angle(of: opened, offset: offset)
+        left = geometry.clearance(openedAngle: angle, side: -1) * part
+        right = geometry.clearance(openedAngle: angle, side: 1) * part
+    }
+
+    func target(_ index: Int, _ geometry: RecordShelfGeometry,
+                offset: CGFloat) -> (angle: Double, reveal: Double, fold: Double) {
+        let angle = geometry.angle(of: index, offset: offset)
+        guard let opened else { return (angle, 0, 0) }
+        if index == opened { return (angle, swing, 0) }
+        return index > opened ? (angle + right, 0, part) : (angle - left, 0, part)
+    }
 }
 
 /// A scripted run through the shelf, for recording it: records opened as
@@ -733,7 +830,6 @@ public final class RecordShelfTour: @unchecked Sendable {
         (5.5, 7.9, 0, 30),
         (10.1, 11.8, 30, 18),
     ]
-    let openTime = 0.35
 
     public init(fps: Double = 30, duration: Double = 16,
                 frameReady: @escaping @MainActor (Int) async -> Void,
@@ -760,18 +856,15 @@ public final class RecordShelfTour: @unchecked Sendable {
         CGPoint(x: sin(time * 1.9) * 0.8, y: sin(time * 1.3 + 1) * 0.6)
     }
 
-    func hover(at time: Double) -> (from: Int?, to: Int?, progress: Double)? {
-        guard let last = hovers.lastIndex(where: { $0.time <= time }) else { return nil }
-        let from = last > 0 ? hovers[last - 1].place : nil
-        let t = min((time - hovers[last].time) / openTime, 1)
-        // Ease out, like the smooth curve the pointer's hover uses.
-        return (from, hovers[last].place, 1 - pow(1 - t, 3))
+    /// Where the pointer arrives after `start`, up to and including `end`.
+    func hovers(after start: Double, upTo end: Double) -> [Int?] {
+        hovers.filter { $0.time > start && $0.time <= end }.map(\.place)
     }
 }
 
 private final class LiveOffset {
     var value: CGFloat = 0
-    var hovered: Int?
+    var motion = HoverMotion()
 }
 
 private struct SpineFace: View {
