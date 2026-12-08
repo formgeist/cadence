@@ -42,9 +42,12 @@ public struct RecordShelfGeometry: Equatable, Sendable {
         self.size = size
         // On a phone the width runs out first: an opened cover leaves a
         // little of the shelf showing either side.
-        coverSize = min(size.height * 0.66, size.width * 0.62, 420)
-        thickness = (coverSize * 0.075).rounded()
-        pitch = (coverSize * 0.24).rounded()
+        // Never nothing: a view is laid out at zero size for a moment, as
+        // while the screen turns, and every place on the shelf divides by
+        // the pitch.
+        coverSize = max(min(size.height * 0.66, size.width * 0.62, 420), 16)
+        thickness = max((coverSize * 0.075).rounded(), 1)
+        pitch = max((coverSize * 0.24).rounded(), 1)
         radius = max(size.width * 0.52, coverSize * 1.5)
         eyeDistance = radius * 2.6
         maxAngle = .pi * 0.47

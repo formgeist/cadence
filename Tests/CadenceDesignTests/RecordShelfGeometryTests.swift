@@ -47,6 +47,15 @@ struct RecordShelfGeometryTests {
         #expect(left.bottomRight.y - left.topRight.y < left.bottomLeft.y - left.topLeft.y)
     }
 
+    @Test("A shelf laid out at no size still finds its places")
+    func zeroSize() {
+        let empty = RecordShelfGeometry(size: .zero)
+        #expect(empty.pitch > 0)
+        #expect(empty.centeredIndex(at: 120, count: 10) >= 0)
+        #expect(empty.angle(of: 3, offset: 0).isFinite)
+        _ = empty.visibleRange(offset: 0, count: 10)
+    }
+
     @Test("Scrolling one pitch moves the middle on by one record")
     func centering() {
         #expect(geometry.centeredIndex(at: geometry.offset(centering: 7), count: 20) == 7)
