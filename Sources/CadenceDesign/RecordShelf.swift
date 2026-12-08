@@ -276,6 +276,7 @@ public struct RecordShelf<Item: Identifiable, Cover: View>: View {
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.recordShelfPreviewHover) private var previewHover
+    @Environment(\.recordShelfTour) private var tour
     @State private var offset: CGFloat = 0
     /// The same offset, for the scroll view's own tap and hover handlers:
     /// SwiftUI keeps the content's closures from an earlier body, which
@@ -283,6 +284,9 @@ public struct RecordShelf<Item: Identifiable, Cover: View>: View {
     @State private var live = LiveOffset()
     /// The record under the pointer, swung open to show its cover.
     @State private var hovered: Int?
+    /// While a tour plays: a hover part-way from one record to another,
+    /// set frame by frame instead of animated.
+    @State private var blend: HoverBlend?
     @FocusState private var isFocused: Bool
 
     public init(items: [Item],
@@ -332,6 +336,7 @@ public struct RecordShelf<Item: Identifiable, Cover: View>: View {
                         try? await Task.sleep(for: .milliseconds(100))
                         hover(geometry.centeredIndex(at: live.value, count: items.count) + previewHover)
                     }
+                    if let tour { await play(tour, geometry) }
                 }
                 .onChange(of: geometry.centeredIndex(at: offset, count: items.count)) { _, index in
                     if items.indices.contains(index) { position = items[index].id }
@@ -412,12 +417,53 @@ public struct RecordShelf<Item: Identifiable, Cover: View>: View {
     private func target(_ index: Int, _ geometry: RecordShelfGeometry,
                         live: Bool = false) -> (angle: Double, reveal: Double) {
         let offset = live ? self.live.value : self.offset
-        let hovered = live ? self.live.hovered : self.hovered
+        if let blend {
+            let a = Self.target(index, geometry, offset: offset, hovered: blend.from)
+            let b = Self.target(index, geometry, offset: offset, hovered: blend.to)
+            let t = blend.progress
+            return (a.angle + (b.angle - a.angle) * t, a.reveal + (b.reveal - a.reveal) * t)
+        }
+        return Self.target(index, geometry, offset: offset,
+                           hovered: live ? self.live.hovered : self.hovered)
+    }
+
+    private static func target(_ index: Int, _ geometry: RecordShelfGeometry, offset: CGFloat,
+                               hovered: Int?) -> (angle: Double, reveal: Double) {
         let angle = geometry.angle(of: index, offset: offset)
         guard let hovered else { return (angle, 0) }
         let shift = geometry.parting(of: index, from: hovered,
                                      openedAngle: geometry.angle(of: hovered, offset: offset))
         return (angle + shift, index == hovered ? 1 : 0)
+    }
+
+    /// The record drawn on top: the opened one, or while a tour blends from
+    /// one to another, the one it is heading for.
+    private var opened: Int? { blend.map { $0.to ?? $0.from } ?? hovered }
+
+    // MARK: Tour
+
+    /// Plays `tour` one frame at a time: sets the shelf exactly as it
+    /// stands at that moment, lets it draw, and hands the frame over.
+    private func play(_ tour: RecordShelfTour, _ geometry: RecordShelfGeometry) async {
+        try? await Task.sleep(for: .milliseconds(300))
+        let start = geometry.centeredIndex(at: live.value, count: items.count)
+        let frames = Int(tour.duration * tour.fps)
+        for frame in 0...frames {
+            let time = Double(frame) / tour.fps
+            let at = tour.offset(at: time)
+            var transaction = Transaction()
+            transaction.disablesAnimations = true
+            withTransaction(transaction) {
+                offset = geometry.offset(centering: start) + CGFloat(at) * geometry.pitch
+                live.value = offset
+                blend = tour.hover(at: time).map {
+                    HoverBlend(from: $0.from.map { start + $0 }, to: $0.to.map { start + $0 },
+                               progress: $0.progress)
+                }
+            }
+            await tour.frameReady(frame)
+        }
+        await tour.finished()
     }
 
     private func step(_ delta: Int, _ geometry: RecordShelfGeometry, _ scroller: ScrollViewProxy) {
@@ -472,7 +518,7 @@ public struct RecordShelf<Item: Identifiable, Cover: View>: View {
                     let item = items[index]
                     RecordFace(geometry: geometry, angle: angle, reveal: reveal,
                                spine: spine(item), cover: cover(item))
-                        .zIndex(index == hovered ? 100 : -abs(resting))
+                        .zIndex(index == opened ? 100 : -abs(resting))
                     if let label = section(item),
                        index == 0 || section(items[index - 1]) != label,
                        abs(angle) < geometry.maxAngle * 0.85 {
@@ -548,6 +594,68 @@ extension EnvironmentValues {
     /// middle as if the pointer were on it, so the hover can be checked in
     /// a screenshot. Nil, the default, leaves it to the pointer.
     @Entry public var recordShelfPreviewHover: Int? = nil
+    /// For recording a demo: plays the shelf through a scripted tour, one
+    /// frame at a time. See `RecordShelfTour`.
+    @Entry public var recordShelfTour: RecordShelfTour? = nil
+}
+
+private struct HoverBlend {
+    var from: Int?
+    var to: Int?
+    var progress: Double
+}
+
+/// A scripted run through the shelf, for recording it: records opened as
+/// if the pointer passed over them, scrolls, and more, at a steady frame
+/// rate however fast the machine draws. Places are counted from the record
+/// in the middle when the tour starts.
+public final class RecordShelfTour: @unchecked Sendable {
+    public let fps: Double
+    public let duration: Double
+    /// Called once the shelf stands as it does on `frame`.
+    let frameReady: @MainActor (Int) async -> Void
+    let finished: @MainActor () async -> Void
+
+    /// When the pointer arrives on a record (nil: leaves the shelf).
+    let hovers: [(time: Double, place: Int?)] = [
+        (0.8, -3), (1.5, -2), (2.2, -1), (2.9, 1), (3.6, 2), (4.3, 3), (5.0, nil),
+        (8.3, 30), (9.7, nil),
+        (12.1, 16), (13.5, 20), (14.9, nil),
+    ]
+    /// Where the middle of the shelf is, in records from the start.
+    let scrolls: [(start: Double, end: Double, from: Double, to: Double)] = [
+        (5.5, 7.9, 0, 30),
+        (10.1, 11.8, 30, 18),
+    ]
+    let openTime = 0.35
+
+    public init(fps: Double = 30, duration: Double = 16,
+                frameReady: @escaping @MainActor (Int) async -> Void,
+                finished: @escaping @MainActor () async -> Void) {
+        self.fps = fps
+        self.duration = duration
+        self.frameReady = frameReady
+        self.finished = finished
+    }
+
+    func offset(at time: Double) -> Double {
+        var at = 0.0
+        for scroll in scrolls where time >= scroll.start {
+            let t = min((time - scroll.start) / (scroll.end - scroll.start), 1)
+            // Ease in and out, as a flick settles.
+            let eased = t < 0.5 ? 4 * t * t * t : 1 - pow(-2 * t + 2, 3) / 2
+            at = scroll.from + (scroll.to - scroll.from) * eased
+        }
+        return at
+    }
+
+    func hover(at time: Double) -> (from: Int?, to: Int?, progress: Double)? {
+        guard let last = hovers.lastIndex(where: { $0.time <= time }) else { return nil }
+        let from = last > 0 ? hovers[last - 1].place : nil
+        let t = min((time - hovers[last].time) / openTime, 1)
+        // Ease out, like the smooth curve the pointer's hover uses.
+        return (from, hovers[last].place, 1 - pow(1 - t, 3))
+    }
 }
 
 private final class LiveOffset {

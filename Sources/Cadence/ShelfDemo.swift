@@ -3,6 +3,9 @@ import AppKit
 import CadenceCore
 import CadenceDesign
 import CadenceLibrary
+import ScreenCaptureKit
+import ImageIO
+import UniformTypeIdentifiers
 
 /// Opens the Albums tab's record shelf in a window, on the showcase library
 /// with its generated covers, to try the shelf by hand:
@@ -55,6 +58,13 @@ enum ShelfDemo {
         container.model.libraryAlbumLayout = .shelf
         container.model.libraryAlbumShelfPosition = container.model.albums.dropFirst(60).first?.key
 
+        let recorder = ProcessInfo.processInfo.environment["CADENCE_SHELF_TOUR"]
+            .map { ShelfTourRecorder(folder: URL(fileURLWithPath: $0)) }
+        let tour = recorder.map { recorder in
+            RecordShelfTour(frameReady: { frame in await recorder.capture(frame) },
+                            finished: { recorder.finish() })
+        }
+
         let view = RootView()
             .environment(container.model)
             .environment(container.playback)
@@ -73,6 +83,9 @@ enum ShelfDemo {
             // hover from a screenshot.
             .environment(\.recordShelfPreviewHover,
                          ProcessInfo.processInfo.environment["CADENCE_SHELF_HOVER"].flatMap { Int($0) })
+            // `CADENCE_SHELF_TOUR=<folder>` plays a scripted tour and
+            // writes each frame there as a PNG, then quits.
+            .environment(\.recordShelfTour, tour)
             .preferredColorScheme(.dark)
             .background(Tokens.Palette.surface)
 
@@ -86,6 +99,7 @@ enum ShelfDemo {
         window.contentView = NSHostingView(rootView: view)
         window.isReleasedWhenClosed = false
         window.center()
+        recorder?.windowID = CGWindowID(window.windowNumber)
         retained = [container, window]
 
         // The app's own window, if SwiftUI opened one, holds the preview
@@ -93,5 +107,55 @@ enum ShelfDemo {
         for other in NSApp.windows where other !== window { other.close() }
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
+    }
+}
+
+/// Captures the demo window once per tour frame, numbered PNGs in a folder:
+/// `ffmpeg -framerate 30 -i %04d.png` makes the video. Frame by frame, not
+/// a live recording, so the video is smooth however slowly the Mac draws
+/// (it draws a few frames a second behind a locked screen).
+@MainActor
+final class ShelfTourRecorder {
+    let folder: URL
+    var windowID: CGWindowID = 0
+    private var window: SCWindow?
+
+    init(folder: URL) {
+        self.folder = folder
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    }
+
+    func capture(_ frame: Int) async {
+        // Time for the frame's state to draw and reach the window server.
+        try? await Task.sleep(for: .milliseconds(160))
+        do {
+            if window == nil {
+                let content = try await SCShareableContent.excludingDesktopWindows(
+                    false, onScreenWindowsOnly: false)
+                window = content.windows.first { $0.windowID == windowID }
+            }
+            guard let window else { return }
+            let filter = SCContentFilter(desktopIndependentWindow: window)
+            let config = SCStreamConfiguration()
+            let scale = CGFloat(filter.pointPixelScale)
+            config.width = Int(window.frame.width * scale)
+            config.height = Int(window.frame.height * scale)
+            config.showsCursor = false
+            let image = try await SCScreenshotManager.captureImage(contentFilter: filter,
+                                                                   configuration: config)
+            let url = folder.appendingPathComponent(String(format: "%04d.png", frame))
+            if let destination = CGImageDestinationCreateWithURL(url as CFURL,
+                                                                 UTType.png.identifier as CFString, 1, nil) {
+                CGImageDestinationAddImage(destination, image, nil)
+                CGImageDestinationFinalize(destination)
+            }
+        } catch {
+            FileHandle.standardError.write(Data("frame \(frame) failed: \(error)\n".utf8))
+        }
+    }
+
+    func finish() {
+        print("Tour frames written to \(folder.path)")
+        exit(0)
     }
 }
