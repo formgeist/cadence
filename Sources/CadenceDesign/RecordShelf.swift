@@ -42,19 +42,50 @@ public struct RecordShelfGeometry: Equatable, Sendable {
     /// phone the width runs out first: at the default an opened cover
     /// leaves a little of the shelf showing either side, and a larger share
     /// makes bigger records and fewer of them in view.
-    public init(size: CGSize, coverShare: CGFloat = 0.62) {
+    ///
+    /// `spread` is how far the records fan open, 0 to 1: at 0 they stand
+    /// spine-on, packed tight, so only the spines show; at the default, half
+    /// way, they open a little as in a bin; at 1 they stand further apart and
+    /// turn almost flat to you, to flip through the covers.
+    public init(size: CGSize, coverShare: CGFloat = 0.62,
+                spread: Double = RecordShelfGeometry.defaultSpread) {
         self.size = size
+        self.spread = min(max(spread, 0), 1)
         // Never nothing: a view is laid out at zero size for a moment, as
         // while the screen turns, and every place on the shelf divides by
         // the pitch.
         coverSize = max(min(size.height * 0.66, size.width * coverShare, 420), 16)
         thickness = max((coverSize * 0.075).rounded(), 1)
-        pitch = max((coverSize * 0.24).rounded(), 1)
+        let fan = Self.fan(self.spread)
+        pitch = max((coverSize * fan.pitch).rounded(), 1)
         radius = max(size.width * 0.52, coverSize * 1.5)
         eyeDistance = radius * 2.6
         maxAngle = .pi * 0.47
-        openTurn = 0.28
-        driftTurn = 0.35
+        openTurn = fan.openTurn
+        driftTurn = fan.driftTurn
+        farSpread = fan.farSpread
+    }
+
+    /// How far the records fan open, 0 to 1.
+    public var spread: Double
+    /// The bin as it first shows.
+    public static let defaultSpread = 0.5
+
+    /// The shelf at `spread`, from three settings: spines only, the bin,
+    /// and covers almost flat, with the shelf eased between them.
+    static func fan(_ spread: Double)
+        -> (pitch: CGFloat, openTurn: Double, driftTurn: Double, farSpread: CGFloat) {
+        typealias Fan = (pitch: Double, openTurn: Double, driftTurn: Double, farSpread: Double)
+        // Spines only: a spine and a hair, none turned.
+        let spines: Fan = (0.105, 0, 0, 0.35)
+        let bin: Fan = (0.24, 0.28, 0.35, 0.35)
+        // Nearly a cover apart, so each can turn almost flat and still
+        // clear the next.
+        let flat: Fan = (0.95, 1.3, 0.2, 0.05)
+        let (from, to, t) = spread < 0.5 ? (spines, bin, spread / 0.5) : (bin, flat, (spread - 0.5) / 0.5)
+        func mix(_ a: Double, _ b: Double) -> Double { a + (b - a) * t }
+        return (CGFloat(mix(from.pitch, to.pitch)), mix(from.openTurn, to.openTurn),
+                mix(from.driftTurn, to.driftTurn), CGFloat(mix(from.farSpread, to.farSpread)))
     }
 
     /// How far a record under the pointer swings open to show its cover.
@@ -160,7 +191,7 @@ public struct RecordShelfGeometry: Equatable, Sendable {
 
     /// How far apart the back edges of the covers stay, as a share of the
     /// spacing of their spines.
-    public var farSpread: CGFloat { 0.35 }
+    public var farSpread: CGFloat
 
     /// How much of their turn the records beside an opened one give up.
     public var foldAmount: Double { 0.7 }
@@ -179,6 +210,16 @@ public struct RecordShelfGeometry: Equatable, Sendable {
         // Near the middle the records open only as far as that allows.
         let room = (1 - farSpread) * radius * CGFloat(sin(abs(angle))) / coverSize
         magnitude = min(magnitude, asin(Double(min(max(room, 0), 1))))
+        // Fanned wide, the covers lie almost flat, nearly across the drum:
+        // then none reaches past the spine of the next record in, or the
+        // one standing deep behind it would pass through it.
+        let wide = min(max((spread - Self.defaultSpread) / (1 - Self.defaultSpread), 0), 1)
+        if wide > 0, abs(angle) > firstRecord {
+            let inner = radius * CGFloat(sin(abs(angle)) - sin(abs(angle) - firstRecord))
+            let reach = max(inner - thickness, 0) / coverSize
+            let clear = min(magnitude, asin(Double(min(reach, 1))))
+            magnitude += (clear - magnitude) * wide
+        }
         return angle < 0 ? -magnitude : magnitude
     }
 
@@ -399,6 +440,9 @@ public struct RecordShelf<Item: Identifiable, Cover: View>: View {
     var revealsOnTap: Bool
     /// The most of the shelf's width a cover may take.
     var coverShare: CGFloat
+    /// How far the records fan open, set by pinching: kept by the caller
+    /// when given, else by the shelf for as long as it shows.
+    var spreadBinding: Binding<Double>?
     /// Set to scroll a record to the middle; cleared once it is under way.
     @Binding var target: Item.ID?
     /// The record in the middle, kept up to date while scrolling and
@@ -424,6 +468,10 @@ public struct RecordShelf<Item: Identifiable, Cover: View>: View {
     @State private var tourTime: Double?
     /// Where the pointer is over the opened cover, -1 to 1 across and down.
     @State private var tilt: CGPoint = .zero
+    @State private var ownSpread = RecordShelfGeometry.defaultSpread
+    /// The spread a pinch started from, and where the middle stood then,
+    /// in records: kept there all through the pinch.
+    @State private var pinchStart: (spread: Double, place: Double)?
     @FocusState private var isFocused: Bool
 
     public init(items: [Item],
@@ -436,10 +484,12 @@ public struct RecordShelf<Item: Identifiable, Cover: View>: View {
                 play: ((Item) -> Void)? = nil,
                 revealsOnTap: Bool = RecordShelfDefaults.revealsOnTap,
                 coverShare: CGFloat = 0.62,
+                spread: Binding<Double>? = nil,
                 onReachEnd: (() -> Void)? = nil,
                 @ViewBuilder cover: @escaping (Item) -> Cover) {
         self.revealsOnTap = revealsOnTap
         self.coverShare = coverShare
+        self.spreadBinding = spread
         self.onReachEnd = onReachEnd
         self.items = items
         self._target = target
@@ -454,7 +504,10 @@ public struct RecordShelf<Item: Identifiable, Cover: View>: View {
 
     public var body: some View {
         GeometryReader { proxy in
-            let geometry = RecordShelfGeometry(size: proxy.size, coverShare: coverShare)
+            let geometry = RecordShelfGeometry(size: proxy.size, coverShare: coverShare,
+                                               spread: spread)
+            // For the scroll view's handlers, which keep an earlier body's.
+            let _ = live.geometry = geometry
             ScrollViewReader { scroller in
                 ZStack {
                     TimelineView(.animation(paused: isStill)) { context in
@@ -465,6 +518,7 @@ public struct RecordShelf<Item: Identifiable, Cover: View>: View {
                     scrollSurface(geometry)
                 }
                 .coordinateSpace(name: Self.space)
+                .simultaneousGesture(pinch(geometry, scroller))
                 .focusable()
                 .focusEffectDisabled()
                 .focused($isFocused)
@@ -523,6 +577,59 @@ public struct RecordShelf<Item: Identifiable, Cover: View>: View {
 
     private static var space: String { "RecordShelf" }
 
+    private var spread: Double { spreadBinding?.wrappedValue ?? ownSpread }
+
+    // MARK: Pinching
+
+    /// Pinching in closes the records up to their spines; spreading the
+    /// fingers fans them open to show their covers, at the widest almost
+    /// flat. The record in the middle stays there.
+    private func pinch(_ geometry: RecordShelfGeometry, _ scroller: ScrollViewProxy) -> some Gesture {
+        MagnifyGesture(minimumScaleDelta: 0.01)
+            .onChanged { value in
+                guard let old = live.geometry, !items.isEmpty else { return }
+                let start = pinchStart ?? (spread, min(max(Double(live.value / old.pitch), 0),
+                                                       Double(items.count - 1)))
+                if pinchStart == nil {
+                    pinchStart = start
+                    live.pinching = true
+                    hover(nil)
+                }
+                // Twice as wide spreads half the way.
+                let next = min(max(start.spread + log2(Double(value.magnification)) * 0.5, 0), 1)
+                setSpread(next, keeping: start.place, scroller)
+            }
+            .onEnded { _ in
+                pinchStart = nil
+                // The scroll view has caught up by now; it leads again.
+                Task { @MainActor in live.pinching = false }
+            }
+    }
+
+    /// Fans the records to `next`, with record `place` still in the middle.
+    private func setSpread(_ next: Double, keeping place: Double, _ scroller: ScrollViewProxy) {
+        guard let old = live.geometry, next != spread else { return }
+        let new = RecordShelfGeometry(size: old.size, coverShare: coverShare, spread: next)
+        var transaction = Transaction()
+        transaction.disablesAnimations = true
+        withTransaction(transaction) {
+            if let spreadBinding { spreadBinding.wrappedValue = next } else { ownSpread = next }
+            live.geometry = new
+            offset = CGFloat(place) * new.pitch
+            live.value = offset
+        }
+        // The slot nearest, anchored off its centre by the rest; once the
+        // slots have their new width, or the scroll lands short.
+        let index = Int(place.rounded())
+        let rest = CGFloat(place - Double(index)) * new.pitch
+        let anchor = 0.5 - rest / max(new.size.width - new.pitch, 1)
+        Task { @MainActor in
+            withTransaction(transaction) {
+                scroller.scrollTo(index, anchor: UnitPoint(x: anchor, y: 0.5))
+            }
+        }
+    }
+
     /// The clock hovers run on: the tour's while one plays, else real time.
     private func now() -> Double { tourTime ?? Date().timeIntervalSinceReferenceDate }
 
@@ -549,6 +656,7 @@ public struct RecordShelf<Item: Identifiable, Cover: View>: View {
             .contentShape(Rectangle())
             .onTapGesture(coordinateSpace: .named(Self.space)) { location in
                 isFocused = true
+                let geometry = live.geometry ?? geometry
                 if let play, let goal = live.motion.goal, items.indices.contains(goal),
                    live.motion.state(at: now()).progress > 0.9 {
                     let pose = geometry.pose(angle: geometry.angle(of: goal, offset: live.value), reveal: 1)
@@ -567,6 +675,7 @@ public struct RecordShelf<Item: Identifiable, Cover: View>: View {
             .onContinuousHover(coordinateSpace: .named(Self.space)) { phase in
                 switch phase {
                 case .active(let location):
+                    let geometry = live.geometry ?? geometry
                     hover(index(at: location, geometry))
                     follow(location, geometry)
                 case .ended: hover(nil)
@@ -576,6 +685,8 @@ public struct RecordShelf<Item: Identifiable, Cover: View>: View {
         .onScrollGeometryChange(for: CGFloat.self) { scroll in
             scroll.contentOffset.x + scroll.contentInsets.leading
         } action: { _, new in
+            // Mid pinch the shelf sets where it is; the scroll view follows.
+            guard !live.pinching else { return }
             offset = new
             live.value = new
             // A scroll moves the record out from under a still pointer; the
@@ -951,6 +1062,8 @@ public final class RecordShelfTour: @unchecked Sendable {
 private final class LiveOffset {
     var value: CGFloat = 0
     var motion = HoverMotion()
+    var geometry: RecordShelfGeometry?
+    var pinching = false
 }
 
 private struct SpineFace: View {

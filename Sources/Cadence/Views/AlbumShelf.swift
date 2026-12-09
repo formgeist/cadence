@@ -15,6 +15,8 @@ struct AlbumShelf: View {
     var sort: AppModel.LibrarySort
 
     @State private var target: Album.Key?
+    /// How far the records fan open, pinched on the trackpad.
+    @AppStorage("albumShelf.spread") private var spread = RecordShelfGeometry.defaultSpread
 
     var body: some View {
         RecordShelf(
@@ -30,7 +32,8 @@ struct AlbumShelf: View {
             section: section,
             accessibilityLabel: { "\($0.title), \($0.albumArtist)" },
             open: { model.show(.album($0.key)) },
-            play: { playback.play($0) }
+            play: { playback.play($0) },
+            spread: $spread
         ) { album in
             ArtworkView(artworkID: album.artworkID,
                         caption: album.artworkID == nil ? "NO COVER ART" : nil,

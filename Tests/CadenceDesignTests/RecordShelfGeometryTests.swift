@@ -78,8 +78,11 @@ struct RecordShelfGeometryTests {
 struct RecordShelfHitTests {
     let geometry = RecordShelfGeometry(size: CGSize(width: 1064, height: 678))
     /// A Mac window, and a phone held upright with bigger records.
-    static let shelves = [RecordShelfGeometry(size: CGSize(width: 1064, height: 678)),
-                          RecordShelfGeometry(size: CGSize(width: 402, height: 524), coverShare: 0.86)]
+    /// Each fanned from spines only to almost flat.
+    static let shelves = [0.0, 0.5, 1.0].flatMap { spread in
+        [RecordShelfGeometry(size: CGSize(width: 1064, height: 678), spread: spread),
+         RecordShelfGeometry(size: CGSize(width: 402, height: 524), coverShare: 0.86, spread: spread)]
+    }
 
     @Test("A turned cover contains its own middle", arguments: [-0.9, -0.3, -0.05, 0.05, 0.3, 0.9])
     func coverContainsMiddle(angle: Double) {
@@ -124,10 +127,12 @@ struct RecordShelfHitTests {
     }
 
     @Test("Records at rest never pass through one another, wherever the shelf stops",
-          arguments: [(1064.0, 678.0, 0.62), (1200, 678, 0.62), (800, 678, 0.62), (402, 524, 0.86)])
-    func restingApart(width: Double, height: Double, share: Double) {
+          arguments: [(1064.0, 678.0, 0.62), (1200.0, 678.0, 0.62), (800.0, 678.0, 0.62), (402.0, 524.0, 0.86)] as [(Double, Double, Double)],
+          [0.0, 0.25, 0.5, 0.6, 0.75, 0.9, 1.0])
+    func restingApart(shelf: (Double, Double, Double), spread: Double) {
+        let (width, height, share) = shelf
         let geometry = RecordShelfGeometry(size: CGSize(width: width, height: height),
-                                           coverShare: share)
+                                           coverShare: share, spread: spread)
         let r = Double(geometry.radius), c = Double(geometry.coverSize)
         // Seen from above: each record a line from its spine back along its cover.
         func segment(_ angle: Double) -> (CGPoint, CGPoint) {
@@ -165,5 +170,38 @@ struct RecordShelfHitTests {
         #expect(flat != tipped)
         let centre = { (q: RecordShelfGeometry.Quad) in (q.minX + q.maxX) / 2 }
         #expect(abs(centre(flat) - centre(tipped)) < geometry.coverSize * 0.05)
+    }
+}
+
+@Suite("Record shelf spread")
+struct RecordShelfSpreadTests {
+    let size = CGSize(width: 1064, height: 678)
+
+    @Test("Pinched all the way in, every record stands spine-on")
+    func spinesOnly() {
+        let geometry = RecordShelfGeometry(size: size, spread: 0)
+        for k in -6...6 {
+            #expect(geometry.turn(at: Double(k) * Double(geometry.pitch / geometry.radius)) == 0)
+        }
+    }
+
+    @Test("The default is the bin as it was")
+    func defaultIsBin() {
+        let geometry = RecordShelfGeometry(size: size)
+        #expect(geometry.pitch == (geometry.coverSize * 0.24).rounded())
+        #expect(geometry.openTurn == 0.28 && geometry.driftTurn == 0.35 && geometry.farSpread == 0.35)
+    }
+
+    @Test("Spread wider, the records stand further apart and turn further")
+    func widerTurnsFurther() {
+        let spreads = stride(from: 0.0, through: 1.0, by: 0.1).map { RecordShelfGeometry(size: size, spread: $0) }
+        for (a, b) in zip(spreads, spreads.dropFirst()) {
+            #expect(b.pitch >= a.pitch)
+            let first = { (g: RecordShelfGeometry) in g.turn(at: Double(g.pitch / g.radius)) }
+            #expect(first(b) >= first(a))
+        }
+        let widest = spreads.last!
+        // Almost flat: well past half way from spine-on.
+        #expect(widest.turn(at: Double(widest.pitch / widest.radius)) > 1.0)
     }
 }
