@@ -993,6 +993,18 @@ public struct RecordShelf<Item: Identifiable, Cover: View>: View {
                 sectionLabel(pinned.text, at: pinned.point, angle: 0.3)
                     .zIndex(10)
             }
+            // Fanned wide the spines are out of sight, so the record in the
+            // middle is named under it instead.
+            if geometry.wide > 0, !items.isEmpty {
+                let middle = geometry.centeredIndex(at: offset, count: items.count)
+                let face = geometry.cover(angle: 0)
+                caption(spine(items[middle]))
+                    .frame(width: max(face.topRight.x - face.topLeft.x, 0) + geometry.pitch * 0.5)
+                    .position(x: geometry.size.width / 2,
+                              y: max(face.bottomLeft.y, face.bottomRight.y) + 36)
+                    .opacity(geometry.wide)
+                    .zIndex(10)
+            }
             if play != nil, let opened = layout.opened, items.indices.contains(opened) {
                 let (angle, reveal, fold) = layout.target(opened, geometry, offset: offset)
                 let rect = geometry.playButton(
@@ -1041,6 +1053,21 @@ public struct RecordShelf<Item: Identifiable, Cover: View>: View {
         .shadow(color: .black.opacity(0.35), radius: size * 0.25, y: size * 0.15)
     }
 
+
+    /// Artist and title, for the record in the middle when fanned wide.
+    private func caption(_ spine: RecordSpine) -> some View {
+        VStack(spacing: 3) {
+            Text(spine.title)
+                .font(.system(size: 17, weight: .semibold))
+                .foregroundStyle(.white.opacity(0.95))
+            Text(spine.subtitle)
+                .font(.system(size: 15))
+                .foregroundStyle(.white.opacity(0.6))
+        }
+        .lineLimit(1)
+        .multilineTextAlignment(.center)
+        .accessibilityHidden(true)
+    }
 
     private func sectionLabel(_ text: String, at point: CGPoint, angle: Double) -> some View {
         Text(text.uppercased())
