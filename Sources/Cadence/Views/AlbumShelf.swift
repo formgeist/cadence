@@ -54,7 +54,9 @@ struct AlbumShelf: View {
         switch sort {
         case .recentlyAdded:
             guard album.dateAdded != .distantPast else { return nil }
-            return Self.month.string(from: album.dateAdded)
+            // The year only when it isn't this one.
+            let thisYear = Calendar.current.isDate(album.dateAdded, equalTo: .now, toGranularity: .year)
+            return (thisYear ? Self.month : Self.monthAndYear).string(from: album.dateAdded)
         case .alphabetical:
             guard let first = album.title.first else { return nil }
             return first.isLetter ? String(first).uppercased() : "#"
@@ -62,6 +64,11 @@ struct AlbumShelf: View {
     }
 
     private static let month: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "MMM"
+        return formatter
+    }()
+    private static let monthAndYear: DateFormatter = {
         let formatter = DateFormatter()
         formatter.dateFormat = "MMM yy"
         return formatter
