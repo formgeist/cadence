@@ -71,6 +71,9 @@ public struct RecordShelfGeometry: Equatable, Sendable {
     /// The bin as it first shows.
     public static let defaultSpread = 0.5
 
+    /// Whether any cover at rest turns far enough from edge on to be seen.
+    public var showsCovers: Bool { openTurn > 0.02 || wide > 0 }
+
     /// How far past the bin the records are fanned, 0 to 1. Fanned past
     /// it, they turn about the middles of their covers rather than their
     /// spines, toward lying flat side by side: the one in the middle flat
@@ -690,10 +693,12 @@ public struct RecordShelf<Item: Identifiable, Cover: View>: View {
     private static var snapReach: Double { 0.1 }
 
     /// Fans the records to `target` over a moment, through every spread in
-    /// between, with record `place` still in the middle.
+    /// between, settling with the record nearest `place` square in the
+    /// middle rather than part way to the next.
     private func animateSpread(to target: Double, keeping place: Double, _ scroller: ScrollViewProxy) {
         spreading?.cancel()
         let from = spread
+        let landing = min(max(place.rounded(), 0), Double(max(items.count - 1, 0)))
         live.pinching = true
         spreading = Task { @MainActor in
             defer {
@@ -706,7 +711,8 @@ public struct RecordShelf<Item: Identifiable, Cover: View>: View {
                 let t = min(Date().timeIntervalSince(start) / duration, 1)
                 // Ease in and out.
                 let eased = t * t * (3 - 2 * t)
-                setSpread(from + (target - from) * eased, keeping: place, scroller)
+                setSpread(from + (target - from) * eased,
+                          keeping: place + (landing - place) * eased, scroller)
                 if t >= 1 { break }
                 try? await Task.sleep(for: .milliseconds(8))
             }
@@ -715,7 +721,8 @@ public struct RecordShelf<Item: Identifiable, Cover: View>: View {
 
     /// Fans the records to `next`, with record `place` still in the middle.
     private func setSpread(_ next: Double, keeping place: Double, _ scroller: ScrollViewProxy) {
-        guard let old = live.geometry, next != spread else { return }
+        guard let old = live.geometry,
+              next != spread || abs(CGFloat(place) * old.pitch - offset) > 0.5 else { return }
         let new = RecordShelfGeometry(size: old.size, coverShare: coverShare, spread: next)
         var transaction = Transaction()
         transaction.disablesAnimations = true
@@ -1028,12 +1035,16 @@ private struct RecordFace<Cover: View>: View, @preconcurrency Animatable {
         let fade = max(0, min(1, (geometry.maxAngle - abs(angle)) / 0.25))
 
         ZStack(alignment: .topLeading) {
-            cover
-                .frame(width: coverSize.width, height: coverSize.height)
-                .clipped()
-                .overlay(Color.black.opacity(shade))
-                .projectionEffect(geometry.cover(pose).transform(from: coverSize))
-                .shadow(color: .black.opacity(0.6 * reveal), radius: 24 * reveal, y: 12 * reveal)
+            // Closed up to their spines the covers stand edge on, out of
+            // sight: only one being opened is worth drawing.
+            if geometry.showsCovers || reveal > 0 {
+                cover
+                    .frame(width: coverSize.width, height: coverSize.height)
+                    .clipped()
+                    .overlay(Color.black.opacity(shade))
+                    .projectionEffect(geometry.cover(pose).transform(from: coverSize))
+                    .shadow(color: .black.opacity(0.6 * reveal), radius: 24 * reveal, y: 12 * reveal)
+            }
 
             SpineFace(spine: spine, size: spineSize)
                 .overlay(Color.black.opacity(0.35 * turn))
@@ -1200,12 +1211,16 @@ private final class LiveOffset {
 }
 
 private struct SpineFace: View {
-    @Environment(\.self) private var environment
+    // Only the scheme, not the whole environment, so a spine redraws
+    // when its own record changes and not on every change around it.
+    @Environment(\.colorScheme) private var colorScheme
     var spine: RecordSpine
     var size: CGSize
 
     /// Dark type on a pale spine, white on the rest.
     private func ink(on color: Color) -> Color {
+        var environment = EnvironmentValues()
+        environment.colorScheme = colorScheme
         let c = color.resolve(in: environment)
         let luminance = 0.2126 * c.red + 0.7152 * c.green + 0.0722 * c.blue
         return luminance > 0.6 ? Color(white: 0.1) : .white
