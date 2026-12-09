@@ -128,7 +128,7 @@ struct RecordShelfHitTests {
 
     @Test("Records at rest never pass through one another, wherever the shelf stops",
           arguments: [(1064.0, 678.0, 0.62), (1200.0, 678.0, 0.62), (800.0, 678.0, 0.62), (402.0, 524.0, 0.86)] as [(Double, Double, Double)],
-          [0.0, 0.25, 0.5, 0.6, 0.75, 0.9, 1.0])
+          [0.0, 0.25, 0.5, 0.52, 0.55, 0.6, 0.65, 0.7, 0.75, 0.9, 1.0])
     func restingApart(shelf: (Double, Double, Double), spread: Double) {
         let (width, height, share) = shelf
         let geometry = RecordShelfGeometry(size: CGSize(width: width, height: height),

@@ -84,11 +84,16 @@ public struct RecordShelfGeometry: Equatable, Sendable {
     public var flowFall: Double { 0.35 }
 
     /// How much the record at `angle` is the one in the middle, fanned
-    /// past the bin: 1 in the middle, easing to 0 a record away.
+    /// past the bin: 1 in the middle, easing to 0 a record away, and to 0
+    /// as the shelf closes back to the bin.
     public func middleness(at angle: Double) -> Double {
         guard wide > 0 else { return 0 }
         let firstRecord = Double(pitch / radius)
-        return 1 - sin(min(abs(angle) / firstRecord, 1) * .pi / 2)
+        // Eased in over the first part of fanning past the bin, so the
+        // record in the middle opens out gradually rather than jumping flat.
+        let t = min(wide / 0.4, 1)
+        let ease = t * t * (3 - 2 * t)
+        return (1 - sin(min(abs(angle) / firstRecord, 1) * .pi / 2)) * ease
     }
 
     /// How far sideways the record at `angle`, standing at `turn`, moves so
@@ -642,7 +647,7 @@ public struct RecordShelf<Item: Identifiable, Cover: View>: View {
                     hover(nil)
                 }
                 // Twice as wide spreads half the way.
-                let next = min(max(start.spread + log2(Double(value.magnification)) * 0.5, 0), 1)
+                let next = min(max(start.spread + log2(Double(value.magnification)) * 0.3, 0), 1)
                 setSpread(next, keeping: start.place, scroller)
             }
             .onEnded { _ in
