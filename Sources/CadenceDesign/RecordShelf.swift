@@ -695,14 +695,26 @@ public struct RecordShelf<Item: Identifiable, Cover: View>: View {
                 // The scroll view has caught up by now; it leads again.
                 // Unless the shelf is still on its way to a snap; that
                 // hands back when it lands.
-                Task { @MainActor in if spreading == nil { releasePinch() } }
+                Task { @MainActor in if spreading == nil { releasePinch(scroller) } }
             }
     }
 
-    /// Hands the shelf back to the scroll view.
-    private func releasePinch() {
-        live.pinching = false
-        scrollLocked = false
+    /// Hands the shelf back to the scroll view, once the scroll view
+    /// stands where the shelf does: a scroll that landed short while the
+    /// slots changed width would otherwise move the shelf to wherever it
+    /// landed.
+    private func releasePinch(_ scroller: ScrollViewProxy) {
+        Task { @MainActor in
+            for _ in 0..<8 {
+                guard let geometry = live.geometry,
+                      abs(live.scrolled - offset) > 1 else { break }
+                scroll(to: Double(offset / geometry.pitch), geometry, scroller)
+                try? await Task.sleep(for: .milliseconds(16))
+            }
+            guard pinchStart == nil, spreading == nil else { return }
+            live.pinching = false
+            scrollLocked = false
+        }
     }
 
     /// How far past the bin, or back from fanned wide, a pinch goes before
@@ -720,7 +732,7 @@ public struct RecordShelf<Item: Identifiable, Cover: View>: View {
         spreading = Task { @MainActor in
             defer {
                 spreading = nil
-                if pinchStart == nil { releasePinch() }
+                if pinchStart == nil { releasePinch(scroller) }
             }
             let start = Date()
             let duration = 0.38
@@ -749,15 +761,20 @@ public struct RecordShelf<Item: Identifiable, Cover: View>: View {
             offset = CGFloat(place) * new.pitch
             live.value = offset
         }
-        // The slot nearest, anchored off its centre by the rest; once the
-        // slots have their new width, or the scroll lands short.
+        // Once the slots have their new width, or the scroll lands short.
+        Task { @MainActor in scroll(to: place, new, scroller) }
+    }
+
+    /// Scrolls record `place` to the middle: the slot nearest, anchored
+    /// off its centre by the rest.
+    private func scroll(to place: Double, _ geometry: RecordShelfGeometry, _ scroller: ScrollViewProxy) {
         let index = Int(place.rounded())
-        let rest = CGFloat(place - Double(index)) * new.pitch
-        let anchor = 0.5 - rest / max(new.size.width - new.pitch, 1)
-        Task { @MainActor in
-            withTransaction(transaction) {
-                scroller.scrollTo(index, anchor: UnitPoint(x: anchor, y: 0.5))
-            }
+        let rest = CGFloat(place - Double(index)) * geometry.pitch
+        let anchor = 0.5 - rest / max(geometry.size.width - geometry.pitch, 1)
+        var transaction = Transaction()
+        transaction.disablesAnimations = true
+        withTransaction(transaction) {
+            scroller.scrollTo(index, anchor: UnitPoint(x: anchor, y: 0.5))
         }
     }
 
@@ -815,11 +832,18 @@ public struct RecordShelf<Item: Identifiable, Cover: View>: View {
         }
         .scrollDisabled(scrollLocked)
         .onScrollPhaseChange { _, phase in
-            if phase == .tracking { live.touched = (live.value, Date()) }
+            switch phase {
+            case .tracking: live.touched = (live.value, Date())
+            case .interacting: break
+            // A flick that has let go is no pinch: a pinch right after it
+            // starts from wherever the shelf has got to.
+            default: live.touched = nil
+            }
         }
         .onScrollGeometryChange(for: CGFloat.self) { scroll in
             scroll.contentOffset.x + scroll.contentInsets.leading
         } action: { _, new in
+            live.scrolled = new
             // Mid pinch the shelf sets where it is; the scroll view follows.
             guard !live.pinching else { return }
             offset = new
@@ -1229,8 +1253,12 @@ private final class LiveOffset {
     var motion = HoverMotion()
     var geometry: RecordShelfGeometry?
     var pinching = false
-    /// Where the shelf stood when a finger last came down on it, and when.
+    /// Where the shelf stood when a finger came down on it, and when;
+    /// kept only while that finger stays down.
     var touched: (value: CGFloat, time: Date)?
+    /// Where the scroll view really is, which can lag the shelf's own
+    /// offset while a pinch moves it.
+    var scrolled: CGFloat = 0
 }
 
 private struct SpineFace: View {
