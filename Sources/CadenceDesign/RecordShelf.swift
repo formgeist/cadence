@@ -534,6 +534,7 @@ public struct RecordShelf<Item: Identifiable, Cover: View>: View {
     /// two fingers moving apart as a drag too, and a quick pinch would
     /// otherwise fling the shelf on past the record it means to keep.
     @State private var scrollLocked = false
+    @State private var scrollPosition = ScrollPosition()
     @FocusState private var isFocused: Bool
 
     public init(items: [Item],
@@ -700,12 +701,15 @@ public struct RecordShelf<Item: Identifiable, Cover: View>: View {
     }
 
     /// Hands the shelf back to the scroll view, once the scroll view
-    /// stands where the shelf does: a scroll that landed short while the
-    /// slots changed width would otherwise move the shelf to wherever it
-    /// landed.
+    /// stands where the shelf does. A locked scroll view ignores
+    /// `scrollTo`, so it is still where the pinch began: unlock it, bring
+    /// it to the shelf, and only then let it lead, or the next drag would
+    /// move the shelf to wherever the scroll view was left.
     private func releasePinch(_ scroller: ScrollViewProxy) {
+        scrollLocked = false
         Task { @MainActor in
-            for _ in 0..<8 {
+            for _ in 0..<10 {
+                guard pinchStart == nil, spreading == nil else { return }
                 guard let geometry = live.geometry,
                       abs(live.scrolled - offset) > 1 else { break }
                 scroll(to: Double(offset / geometry.pitch), geometry, scroller)
@@ -713,7 +717,6 @@ public struct RecordShelf<Item: Identifiable, Cover: View>: View {
             }
             guard pinchStart == nil, spreading == nil else { return }
             live.pinching = false
-            scrollLocked = false
         }
     }
 
@@ -767,14 +770,15 @@ public struct RecordShelf<Item: Identifiable, Cover: View>: View {
 
     /// Scrolls record `place` to the middle: the slot nearest, anchored
     /// off its centre by the rest.
+    ///
+    /// By offset, not by slot: a lazy stack places a slot it has not laid
+    /// out yet by estimate, and a scroll to it lands wherever the estimate
+    /// says once the slots change width.
     private func scroll(to place: Double, _ geometry: RecordShelfGeometry, _ scroller: ScrollViewProxy) {
-        let index = Int(place.rounded())
-        let rest = CGFloat(place - Double(index)) * geometry.pitch
-        let anchor = 0.5 - rest / max(geometry.size.width - geometry.pitch, 1)
         var transaction = Transaction()
         transaction.disablesAnimations = true
         withTransaction(transaction) {
-            scroller.scrollTo(index, anchor: UnitPoint(x: anchor, y: 0.5))
+            scrollPosition.scrollTo(x: CGFloat(place) * geometry.pitch - live.leadingInset)
         }
     }
 
@@ -830,6 +834,7 @@ public struct RecordShelf<Item: Identifiable, Cover: View>: View {
                 }
             }
         }
+        .scrollPosition($scrollPosition)
         .scrollDisabled(scrollLocked)
         .onScrollPhaseChange { _, phase in
             switch phase {
@@ -841,7 +846,8 @@ public struct RecordShelf<Item: Identifiable, Cover: View>: View {
             }
         }
         .onScrollGeometryChange(for: CGFloat.self) { scroll in
-            scroll.contentOffset.x + scroll.contentInsets.leading
+            live.leadingInset = scroll.contentInsets.leading
+            return scroll.contentOffset.x + scroll.contentInsets.leading
         } action: { _, new in
             live.scrolled = new
             // Mid pinch the shelf sets where it is; the scroll view follows.
@@ -1259,6 +1265,7 @@ private final class LiveOffset {
     /// Where the scroll view really is, which can lag the shelf's own
     /// offset while a pinch moves it.
     var scrolled: CGFloat = 0
+    var leadingInset: CGFloat = 0
 }
 
 private struct SpineFace: View {
