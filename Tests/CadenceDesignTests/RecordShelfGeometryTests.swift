@@ -137,8 +137,8 @@ struct RecordShelfHitTests {
         // Seen from above: each record a line from its spine back along its cover.
         func segment(_ angle: Double) -> (CGPoint, CGPoint) {
             let turn = geometry.turn(at: angle)
-            let spine = CGPoint(x: r * sin(angle) + Double(geometry.restingSlide(turn: turn)),
-                                y: r * cos(angle) - r + Double(geometry.restingPull(turn: turn)))
+            let spine = CGPoint(x: r * sin(angle) + Double(geometry.restingSlide(turn: turn, angle: angle)),
+                                y: r * cos(angle) - r + Double(geometry.restingPull(turn: turn, angle: angle)))
             return (spine, CGPoint(x: spine.x - c * sin(turn), y: spine.y - c * cos(turn)))
         }
         func cross(_ o: CGPoint, _ a: CGPoint, _ b: CGPoint) -> Double {
@@ -155,13 +155,6 @@ struct RecordShelfHitTests {
             let lines = angles.map(segment)
             for i in lines.indices {
                 for j in lines.indices where j > i {
-                    // Fanned part way wide, the record swinging through the
-                    // middle comes forward over its neighbours as it turns;
-                    // drawn in front, as it is, it may pass them in depth.
-                    let swinging = { (angle: Double) in
-                        geometry.wide > 0 && abs(angle) < Double(geometry.pitch) / r * (1 - geometry.wide)
-                    }
-                    guard !swinging(angles[i]), !swinging(angles[j]) else { continue }
                     // And the two either side of the middle meet at their
                     // far edges, like an open book's pages, a little past.
                     let partWide = geometry.wide > 0 && geometry.wide < 1

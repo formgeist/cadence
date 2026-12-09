@@ -83,18 +83,33 @@ public struct RecordShelfGeometry: Equatable, Sendable {
     /// radian round the drum.
     public var flowFall: Double { 0.35 }
 
-    /// How far sideways a record standing at `turn` moves so that, fanned
-    /// wide, it turns about its cover's middle: its cover centred on its
-    /// place in the shelf.
-    public func restingSlide(turn: Double) -> CGFloat {
-        coverSize / 2 * CGFloat(sin(turn)) * CGFloat(wide)
+    /// How much the record at `angle` is the one in the middle, fanned
+    /// past the bin: 1 in the middle, easing to 0 a record away.
+    public func middleness(at angle: Double) -> Double {
+        guard wide > 0 else { return 0 }
+        let firstRecord = Double(pitch / radius)
+        return 1 - sin(min(abs(angle) / firstRecord, 1) * .pi / 2)
     }
 
-    /// How far toward you a record standing at `turn` comes, fanned wide:
-    /// as far as its cover reaches back, so a record swinging through
-    /// spine-on in the middle stays in front of the flatter ones beside it.
-    public func restingPull(turn: Double) -> CGFloat {
-        coverSize * CGFloat(cos(turn)) * CGFloat(wide)
+    /// How far sideways the record at `angle`, standing at `turn`, moves so
+    /// that fanned wide it turns about its cover's middle: its cover
+    /// centred on its place in the shelf. The one in the middle is centred
+    /// all the way, so it crosses the middle flat, its spine changing
+    /// sides behind it, rather than swinging round.
+    public func restingSlide(turn: Double, angle: Double) -> CGFloat {
+        let middle = middleness(at: angle)
+        return coverSize / 2 * CGFloat(sin(turn)) * CGFloat(wide + (1 - wide) * middle)
+    }
+
+    /// How far toward you the record at `angle`, standing at `turn`, comes
+    /// fanned wide: as far as its cover reaches back, and the one in the
+    /// middle a little more, so it stands in front of those beside it.
+    public func restingPull(turn: Double, angle: Double) -> CGFloat {
+        // In between, the records beside it stand deeper and come forward
+        // further, and the one in the middle further still.
+        let middle = middleness(at: angle)
+        return coverSize * CGFloat(cos(turn) * wide * (1 - middle)
+                                   + (0.12 + 2 * wide * (1 - wide)) * middle)
     }
 
     /// The shelf at `spread`, from three settings: spines only, the bin,
@@ -162,8 +177,8 @@ public struct RecordShelfGeometry: Equatable, Sendable {
         let front = eyeDistance / (eyeDistance - coverSize * 0.12)
         let reach = max((size.width / 2 - revealMargin) / front - coverSize / 2, 0)
         let wanted = min(max(spineX, -reach), reach)
-        let restingSlide = restingSlide(turn: resting)
-        let restingPull = restingPull(turn: resting)
+        let restingSlide = restingSlide(turn: resting, angle: angle)
+        let restingPull = restingPull(turn: resting, angle: angle)
         return Pose(angle: angle,
                     turn: resting + (flat - resting) * reveal,
                     // To the same depth wherever it stood, a little in front
@@ -243,11 +258,13 @@ public struct RecordShelfGeometry: Equatable, Sendable {
         // further out. A record crossing the middle still swings through
         // spine-on, in less of the way the wider the fan; all the way, it
         // is flat on both sides and centred on its place either way.
+        // The record crossing the middle passes through flat, never
+        // spine-on: angled one way, flat, angled the other.
         if wide > 0 {
             let flow = max(.pi / 2 - flowFall * abs(angle), 0.6)
-            let zone = firstRecord * (1 - wide)
-            let swing = zone > 0 ? sin(min(abs(angle) / zone, 1) * .pi / 2) : 1
-            magnitude = magnitude * (1 - wide) + flow * swing * wide
+            let far = magnitude * (1 - wide) + flow * wide
+            let middle = middleness(at: angle)
+            magnitude = .pi / 2 * middle + far * (1 - middle)
         }
         return angle < 0 ? -magnitude : magnitude
     }
