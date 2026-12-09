@@ -523,6 +523,10 @@ public struct RecordShelf<Item: Identifiable, Cover: View>: View {
     /// The spread a pinch started from, and where the middle stood then,
     /// in records: kept there all through the pinch.
     @State private var pinchStart: (spread: Double, place: Double)?
+    /// Set once a pinch has snapped the shelf to or from fanned wide, so
+    /// the rest of that pinch does nothing more.
+    @State private var pinchSnapped = false
+    @State private var spreading: Task<Void, Never>?
     @FocusState private var isFocused: Bool
 
     public init(items: [Item],
@@ -628,13 +632,21 @@ public struct RecordShelf<Item: Identifiable, Cover: View>: View {
 
     private static var space: String { "RecordShelf" }
 
-    private var spread: Double { spreadBinding?.wrappedValue ?? ownSpread }
+    /// Between the bin and fanned wide only on the way from one to the
+    /// other: a spread kept from before the shelf jumped reads as wide.
+    private var spread: Double {
+        let kept = spreadBinding?.wrappedValue ?? ownSpread
+        let bin = RecordShelfGeometry.defaultSpread
+        return spreading == nil && kept > bin && kept < 1 ? 1 : kept
+    }
 
     // MARK: Pinching
 
     /// Pinching in closes the records up to their spines; spreading the
-    /// fingers fans them open to show their covers, at the widest almost
-    /// flat. The record in the middle stays there.
+    /// fingers opens them out to the bin, and no further. Spread on past
+    /// that and the shelf jumps to fanned wide, covers almost flat, as a
+    /// pinch back in jumps it back to the bin. The record in the middle
+    /// stays there.
     private func pinch(_ geometry: RecordShelfGeometry, _ scroller: ScrollViewProxy) -> some Gesture {
         MagnifyGesture(minimumScaleDelta: 0.01)
             .onChanged { value in
@@ -643,18 +655,62 @@ public struct RecordShelf<Item: Identifiable, Cover: View>: View {
                                                        Double(items.count - 1)))
                 if pinchStart == nil {
                     pinchStart = start
+                    pinchSnapped = false
                     live.pinching = true
                     hover(nil)
                 }
+                guard !pinchSnapped else { return }
+                let bin = RecordShelfGeometry.defaultSpread
                 // Twice as wide spreads 0.3 of the way.
-                let next = min(max(start.spread + log2(Double(value.magnification)) * 0.3, 0), 1)
-                setSpread(next, keeping: start.place, scroller)
+                let moved = log2(Double(value.magnification)) * 0.3
+                if start.spread > bin {
+                    // Fanned wide: a firm enough pinch in jumps back.
+                    if moved < -Self.snapReach {
+                        pinchSnapped = true
+                        animateSpread(to: bin, keeping: start.place, scroller)
+                    }
+                } else if start.spread + moved > bin + Self.snapReach {
+                    pinchSnapped = true
+                    animateSpread(to: 1, keeping: start.place, scroller)
+                } else {
+                    setSpread(min(max(start.spread + moved, 0), bin), keeping: start.place, scroller)
+                }
             }
             .onEnded { _ in
                 pinchStart = nil
                 // The scroll view has caught up by now; it leads again.
-                Task { @MainActor in live.pinching = false }
+                // Unless the shelf is still on its way to a snap; that
+                // hands back when it lands.
+                Task { @MainActor in if spreading == nil { live.pinching = false } }
             }
+    }
+
+    /// How far past the bin, or back from fanned wide, a pinch goes before
+    /// the shelf jumps.
+    private static var snapReach: Double { 0.1 }
+
+    /// Fans the records to `target` over a moment, through every spread in
+    /// between, with record `place` still in the middle.
+    private func animateSpread(to target: Double, keeping place: Double, _ scroller: ScrollViewProxy) {
+        spreading?.cancel()
+        let from = spread
+        live.pinching = true
+        spreading = Task { @MainActor in
+            defer {
+                spreading = nil
+                if pinchStart == nil { live.pinching = false }
+            }
+            let start = Date()
+            let duration = 0.38
+            while !Task.isCancelled {
+                let t = min(Date().timeIntervalSince(start) / duration, 1)
+                // Ease in and out.
+                let eased = t * t * (3 - 2 * t)
+                setSpread(from + (target - from) * eased, keeping: place, scroller)
+                if t >= 1 { break }
+                try? await Task.sleep(for: .milliseconds(8))
+            }
+        }
     }
 
     /// Fans the records to `next`, with record `place` still in the middle.
