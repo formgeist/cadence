@@ -1005,6 +1005,22 @@ public struct RecordShelf<Item: Identifiable, Cover: View>: View {
                     .opacity(geometry.wide)
                     .zIndex(10)
             }
+            // Closed up, the month or letter the middle record is filed
+            // under, in the same place.
+            if geometry.wide < 1, !items.isEmpty,
+               let label = section(items[geometry.centeredIndex(at: offset, count: items.count)]) {
+                let edge = geometry.spine(angle: 0)
+                Text(label.uppercased())
+                    .font(.system(size: 17, weight: .bold, design: .monospaced))
+                    .tracking(1)
+                    .foregroundStyle(.white.opacity(0.9))
+                    .fixedSize()
+                    .position(x: geometry.size.width / 2,
+                              y: max(edge.bottomLeft.y, edge.bottomRight.y) + 36)
+                    .opacity(1 - geometry.wide)
+                    .accessibilityHidden(true)
+                    .zIndex(10)
+            }
             if play != nil, let opened = layout.opened, items.indices.contains(opened) {
                 let (angle, reveal, fold) = layout.target(opened, geometry, offset: offset)
                 let rect = geometry.playButton(
