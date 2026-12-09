@@ -535,6 +535,8 @@ public struct RecordShelf<Item: Identifiable, Cover: View>: View {
     /// otherwise fling the shelf on past the record it means to keep.
     @State private var scrollLocked = false
     @State private var scrollPosition = ScrollPosition()
+    /// The run the section strip stood at when a drag on it began.
+    @State private var stripStart: Int?
     @FocusState private var isFocused: Bool
 
     public init(items: [Item],
@@ -579,6 +581,7 @@ public struct RecordShelf<Item: Identifiable, Cover: View>: View {
                         .allowsHitTesting(false)
                         .accessibilityHidden(true)
                     scrollSurface(geometry)
+                    sectionStrip(geometry, scroller)
                 }
                 .coordinateSpace(name: Self.space)
                 .simultaneousGesture(pinch(geometry, scroller))
@@ -964,6 +967,101 @@ public struct RecordShelf<Item: Identifiable, Cover: View>: View {
             .map(\.0)
     }
 
+    // MARK: Section strip
+
+    /// The runs the records fall into, in order: each month or letter with
+    /// the first record under it. Worked out again only when the records
+    /// change, not on every frame of a scroll.
+    private func sectionList() -> [(label: String, first: Int)] {
+        let key: [AnyHashable] = [items.count, AnyHashable(items.first?.id),
+                                  AnyHashable(items.last?.id),
+                                  AnyHashable(items.isEmpty ? nil : items[items.count / 2].id),
+                                  AnyHashable(items.first.flatMap(section))]
+        if let cached = live.sections, cached.key == key { return cached.list }
+        var list: [(label: String, first: Int)] = []
+        for index in items.indices {
+            guard let label = section(items[index]), list.last?.label != label else { continue }
+            // A run between two of one label, as an Æ sorted in among the
+            // A's: folded into them, so the strip shows A once.
+            if list.count >= 2, list[list.count - 2].label == label {
+                list.removeLast()
+                continue
+            }
+            list.append((label, index))
+        }
+        live.sections = (key, list)
+        return list
+    }
+
+    /// Under the spines, the months or letters in a row, the middle
+    /// record's in the centre. Drag along it to run through them, a record
+    /// shelf's worth at a time, or tap one to jump to it. Gone once the
+    /// records fan wide, where the middle record's name takes its place.
+    @ViewBuilder
+    private func sectionStrip(_ geometry: RecordShelfGeometry, _ scroller: ScrollViewProxy) -> some View {
+        let list = sectionList()
+        if list.count > 1, geometry.wide < 1 {
+            let centered = geometry.centeredIndex(at: offset, count: items.count)
+            let current = list.lastIndex { $0.first <= centered } ?? 0
+            let longest = list.map(\.label.count).max() ?? 1
+            let step = CGFloat(longest) * 11 + 24
+            let edge = geometry.spine(angle: 0)
+            let reach = Int(geometry.size.width / step / 2) + 1
+            let shown = Array(max(current - reach, 0)...min(current + reach, list.count - 1))
+            ZStack {
+                ForEach(shown, id: \.self) { run in
+                    let distance = CGFloat(run - current)
+                    Text(list[run].label.uppercased())
+                        .font(.system(size: run == current ? 17 : 14, weight: .bold,
+                                      design: .monospaced))
+                        .tracking(1)
+                        .foregroundStyle(.white.opacity(
+                            run == current ? 0.95 : max(0.5 - abs(distance) * 0.07, 0.12)))
+                        .fixedSize()
+                        .offset(x: distance * step)
+                }
+            }
+            .frame(width: geometry.size.width, height: 44)
+            .contentShape(Rectangle())
+            .gesture(
+                DragGesture(minimumDistance: 0)
+                    .onChanged { value in
+                        let start = stripStart ?? current
+                        if stripStart == nil { stripStart = start }
+                        // Dragged left, the later runs come to the middle.
+                        let moved = Int((-value.translation.width / step).rounded())
+                        if moved != 0 { jump(to: start + moved, list, from: current, geometry, scroller) }
+                    }
+                    .onEnded { value in
+                        if abs(value.translation.width) < 6 {
+                            let tapped = (value.location.x - geometry.size.width / 2) / step
+                            jump(to: current + Int(tapped.rounded()), list, from: current, geometry, scroller)
+                        }
+                        stripStart = nil
+                    }
+            )
+            .animation(.snappy(duration: 0.2), value: current)
+            .sensoryFeedback(.selection, trigger: current)
+            .position(x: geometry.size.width / 2,
+                      y: max(edge.bottomLeft.y, edge.bottomRight.y) + 36)
+            .opacity(1 - geometry.wide)
+            .allowsHitTesting(geometry.wide < 0.5)
+            .accessibilityHidden(true)
+        }
+    }
+
+    /// Brings the first record of run `run` to the middle.
+    private func jump(to run: Int, _ list: [(label: String, first: Int)], from current: Int,
+                      _ geometry: RecordShelfGeometry, _ scroller: ScrollViewProxy) {
+        // Past the last run loaded: ask for more, and the drag carries on
+        // into them once they come.
+        if run >= list.count { onReachEnd?() }
+        let run = min(max(run, 0), list.count - 1)
+        guard run != current else { return }
+        hover(nil)
+        scroll(to: Double(list[run].first), geometry, scroller)
+    }
+
     // MARK: Drawing
 
     private func records(_ geometry: RecordShelfGeometry, at time: Double) -> some View {
@@ -981,17 +1079,7 @@ public struct RecordShelf<Item: Identifiable, Cover: View>: View {
                                tilt: index == layout.opened ? tilt : .zero,
                                spine: spine(item), cover: cover(item))
                         .zIndex(index == layout.opened && layout.swing > 0 ? 100 : -abs(resting))
-                    if let label = section(item),
-                       index == 0 || section(items[index - 1]) != label,
-                       abs(angle) < geometry.maxAngle * 0.85 {
-                        sectionLabel(label, at: geometry.spine(angle: angle).topLeft, angle: angle)
-                            .zIndex(10)
-                    }
                 }
-            }
-            if let pinned = pinnedLabel(range, layout, geometry) {
-                sectionLabel(pinned.text, at: pinned.point, angle: 0.3)
-                    .zIndex(10)
             }
             // Fanned wide the spines are out of sight, so the record in the
             // middle is named under it instead.
@@ -1005,22 +1093,6 @@ public struct RecordShelf<Item: Identifiable, Cover: View>: View {
                     .opacity(geometry.wide)
                     .zIndex(10)
             }
-            // Closed up, the month or letter the middle record is filed
-            // under, in the same place.
-            if geometry.wide < 1, !items.isEmpty,
-               let label = section(items[geometry.centeredIndex(at: offset, count: items.count)]) {
-                let edge = geometry.spine(angle: 0)
-                Text(label.uppercased())
-                    .font(.system(size: 17, weight: .bold, design: .monospaced))
-                    .tracking(1)
-                    .foregroundStyle(.white.opacity(0.9))
-                    .fixedSize()
-                    .position(x: geometry.size.width / 2,
-                              y: max(edge.bottomLeft.y, edge.bottomRight.y) + 36)
-                    .opacity(1 - geometry.wide)
-                    .accessibilityHidden(true)
-                    .zIndex(10)
-            }
             if play != nil, let opened = layout.opened, items.indices.contains(opened) {
                 let (angle, reveal, fold) = layout.target(opened, geometry, offset: offset)
                 let rect = geometry.playButton(
@@ -1032,28 +1104,6 @@ public struct RecordShelf<Item: Identifiable, Cover: View>: View {
             }
         }
         .frame(width: geometry.size.width, height: geometry.size.height)
-    }
-
-    /// The label of the run the shelf's left edge is in, when the run began
-    /// off the edge and its own label with it: held over the first record
-    /// still showing, and pushed aside by the next run's label as it comes.
-    private func pinnedLabel(_ range: Range<Int>, _ layout: ShelfLayout,
-                             _ geometry: RecordShelfGeometry) -> (text: String, point: CGPoint)? {
-        let shown = range.filter { index in
-            abs(layout.target(index, geometry, offset: offset).angle) < geometry.maxAngle * 0.85
-        }
-        guard let lead = shown.first, lead > 0, let text = section(items[lead]),
-              section(items[lead - 1]) == text else { return nil }
-        func spineTop(_ index: Int) -> CGPoint {
-            geometry.spine(angle: layout.target(index, geometry, offset: offset).angle).topLeft
-        }
-        var point = spineTop(lead)
-        // Room for the label before the next one takes over.
-        let room: CGFloat = 16 + CGFloat(text.count) * 11
-        if let next = shown.first(where: { $0 > lead && section(items[$0]) != text }) {
-            point.x = min(point.x, spineTop(next).x - room)
-        }
-        return (text, point)
     }
 
     /// Drawn only: taps on it are found by the scroll surface's tap.
@@ -1085,14 +1135,6 @@ public struct RecordShelf<Item: Identifiable, Cover: View>: View {
         .accessibilityHidden(true)
     }
 
-    private func sectionLabel(_ text: String, at point: CGPoint, angle: Double) -> some View {
-        Text(text.uppercased())
-            .font(.system(size: 15, weight: .bold, design: .monospaced))
-            .tracking(1)
-            .foregroundStyle(.white.opacity(0.9 - abs(angle) * 0.5))
-            .fixedSize()
-            .offset(x: point.x - 6, y: point.y - 34)
-    }
 }
 
 /// One record: its cover and spine, each mapped onto where they stand.
@@ -1309,6 +1351,8 @@ private final class LiveOffset {
     /// offset while a pinch moves it.
     var scrolled: CGFloat = 0
     var leadingInset: CGFloat = 0
+    /// The runs the records fall into, and what they were worked out from.
+    var sections: (key: [AnyHashable], list: [(label: String, first: Int)])?
 }
 
 private struct SpineFace: View {
