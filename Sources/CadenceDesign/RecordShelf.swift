@@ -646,7 +646,7 @@ public struct RecordShelf<Item: Identifiable, Cover: View>: View {
                     live.pinching = true
                     hover(nil)
                 }
-                // Twice as wide spreads half the way.
+                // Twice as wide spreads 0.3 of the way.
                 let next = min(max(start.spread + log2(Double(value.magnification)) * 0.3, 0), 1)
                 setSpread(next, keeping: start.place, scroller)
             }
