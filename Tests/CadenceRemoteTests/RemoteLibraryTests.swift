@@ -988,12 +988,17 @@ private actor Script {
 
 private let info = RemoteLibraryClient.ServerInfo(serverVersion: "1.0", protocolVersion: 1)
 
-/// Waits for the first state that matches, or fails after two seconds.
+/// Waits for the first state that matches and returns every state seen up to
+/// it, or fails after ten seconds. Reads `states` when given, so a caller that
+/// subscribed before `start()` sees every state from the first. Never waits
+/// on a stream without a limit: `states()` does not end when the connection
+/// stops, so an unbounded wait for a state that never comes hangs the run.
 private func reach(
-    _ connection: RemoteConnection, sourceLocation: SourceLocation = #_sourceLocation,
+    _ connection: RemoteConnection, from states: AsyncStream<RemoteConnection.State>? = nil,
+    sourceLocation: SourceLocation = #_sourceLocation,
     _ matches: @escaping @Sendable (RemoteConnection.State) -> Bool
 ) async -> [RemoteConnection.State] {
-    let states = await connection.states()
+    let states = if let states { states } else { await connection.states() }
     let seen = await withTaskGroup(of: [RemoteConnection.State]?.self) { group in
         group.addTask {
             var seen: [RemoteConnection.State] = []
@@ -1004,7 +1009,9 @@ private func reach(
             return nil
         }
         group.addTask {
-            try? await Task.sleep(for: .seconds(2))
+            // Generous: CI runs many suites at once, and a slow runner took
+            // more than two seconds for three instant tries.
+            try? await Task.sleep(for: .seconds(10))
             return nil
         }
         let first = await group.next() ?? nil
@@ -1031,13 +1038,8 @@ struct RemoteConnectionTests {
                                           sleep: { await delays.record($0) })
         let observed = await connection.states()
         await connection.start()
-        _ = await reach(connection) { $0 == .connected(info) }
+        let states = await reach(connection, from: observed) { $0 == .connected(info) }
         await connection.stop()
-        var states: [RemoteConnection.State] = []
-        for await state in observed {
-            states.append(state)
-            if state == .connected(info) { break }
-        }
         #expect(states.contains(.unreachable(retryIn: 2)))
         #expect(states.contains(.unreachable(retryIn: 4)))
         #expect(await delays.values == [2, 4])
