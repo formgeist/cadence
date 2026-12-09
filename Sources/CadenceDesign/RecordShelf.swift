@@ -530,6 +530,10 @@ public struct RecordShelf<Item: Identifiable, Cover: View>: View {
     /// the rest of that pinch does nothing more.
     @State private var pinchSnapped = false
     @State private var spreading: Task<Void, Never>?
+    /// The scroll view held still while a pinch or its jump runs: it reads
+    /// two fingers moving apart as a drag too, and a quick pinch would
+    /// otherwise fling the shelf on past the record it means to keep.
+    @State private var scrollLocked = false
     @FocusState private var isFocused: Bool
 
     public init(items: [Item],
@@ -654,12 +658,19 @@ public struct RecordShelf<Item: Identifiable, Cover: View>: View {
         MagnifyGesture(minimumScaleDelta: 0.01)
             .onChanged { value in
                 guard let old = live.geometry, !items.isEmpty else { return }
-                let start = pinchStart ?? (spread, min(max(Double(live.value / old.pitch), 0),
+                // A pinch that has only just begun was taken for a drag
+                // until now: start from where the shelf stood before it.
+                var from = live.value
+                if let touched = live.touched, Date().timeIntervalSince(touched.time) < 0.4 {
+                    from = touched.value
+                }
+                let start = pinchStart ?? (spread, min(max(Double(from / old.pitch), 0),
                                                        Double(items.count - 1)))
                 if pinchStart == nil {
                     pinchStart = start
                     pinchSnapped = false
                     live.pinching = true
+                    scrollLocked = true
                     hover(nil)
                 }
                 guard !pinchSnapped else { return }
@@ -684,8 +695,14 @@ public struct RecordShelf<Item: Identifiable, Cover: View>: View {
                 // The scroll view has caught up by now; it leads again.
                 // Unless the shelf is still on its way to a snap; that
                 // hands back when it lands.
-                Task { @MainActor in if spreading == nil { live.pinching = false } }
+                Task { @MainActor in if spreading == nil { releasePinch() } }
             }
+    }
+
+    /// Hands the shelf back to the scroll view.
+    private func releasePinch() {
+        live.pinching = false
+        scrollLocked = false
     }
 
     /// How far past the bin, or back from fanned wide, a pinch goes before
@@ -703,7 +720,7 @@ public struct RecordShelf<Item: Identifiable, Cover: View>: View {
         spreading = Task { @MainActor in
             defer {
                 spreading = nil
-                if pinchStart == nil { live.pinching = false }
+                if pinchStart == nil { releasePinch() }
             }
             let start = Date()
             let duration = 0.38
@@ -795,6 +812,10 @@ public struct RecordShelf<Item: Identifiable, Cover: View>: View {
                 case .ended: hover(nil)
                 }
             }
+        }
+        .scrollDisabled(scrollLocked)
+        .onScrollPhaseChange { _, phase in
+            if phase == .tracking { live.touched = (live.value, Date()) }
         }
         .onScrollGeometryChange(for: CGFloat.self) { scroll in
             scroll.contentOffset.x + scroll.contentInsets.leading
@@ -1208,6 +1229,8 @@ private final class LiveOffset {
     var motion = HoverMotion()
     var geometry: RecordShelfGeometry?
     var pinching = false
+    /// Where the shelf stood when a finger last came down on it, and when.
+    var touched: (value: CGFloat, time: Date)?
 }
 
 private struct SpineFace: View {
