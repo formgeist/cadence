@@ -27,9 +27,9 @@ package enum WireID {
 
     static func playlistFolder(_ id: PlaylistFolder.ID) -> String { "pf-" + id.uuidString.lowercased() }
 
-    static func catalog(_ id: Catalog.ID) -> String { "ca-" + id.uuidString.lowercased() }
+    package static func catalog(_ id: Catalog.ID) -> String { "ca-" + id.uuidString.lowercased() }
 
-    static func catalog(from wire: String) -> Catalog.ID? {
+    package static func catalog(from wire: String) -> Catalog.ID? {
         uuid(from: wire, prefix: "ca-")
     }
 

@@ -831,6 +831,15 @@ why `WireID` is `package` rather than internal, and refuse any other id.
 Each write moves `libraryRevision` through the store's triggers, as an
 edit on the Mac does; the app clears its metadata cache and reloads.
 
+Catalogs and memories are edited the same way. A catalog is named by its
+`ca-…` id; since the protocol sends a catalog's summary and not its rules,
+the phone's editor reads the rules with `LocalLibrary.catalog(_:)` and its
+suggestions and live count with `catalogEditor()`, both straight from the
+store. Memories have no endpoint at all, so they are read and written only
+through `LocalLibrary`: an album by its stable id, a song by its `tr-…` id,
+and a memory by its own UUID, which never goes on the wire. A memory write
+moves no revision, since nothing shares memories.
+
 ## The Mac as a client
 
 The Mac app can show another Mac's library instead of its own: a work laptop
@@ -884,7 +893,7 @@ When the Mac answers again, the library loads again.
 **Changes on the other Mac.** `ping` answers with `cadenceLibraryRevision`, a
 number kept in the library database (`libraryRevision`, migration v16).
 Triggers on `track`, `playlist`, `playlistItem` and `likedTrack` (and, from
-migration v18, `playlistFolder`) move it on
+migration v18, `playlistFolder`; from v19, `catalog`) move it on
 every insert, update and delete, so the scanner, the app and agents all move
 it without each remembering to. Plays do not. While connected, the client
 pings every 30 seconds and whenever the app comes to the front;
