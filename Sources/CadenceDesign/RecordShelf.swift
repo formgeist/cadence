@@ -71,6 +71,32 @@ public struct RecordShelfGeometry: Equatable, Sendable {
     /// The bin as it first shows.
     public static let defaultSpread = 0.5
 
+    /// How far past the bin the records are fanned, 0 to 1. Fanned past
+    /// it, they turn about the middles of their covers rather than their
+    /// spines, toward lying flat side by side: the one in the middle flat
+    /// to you, the rest turned a little further the further out they are.
+    public var wide: Double {
+        min(max((spread - Self.defaultSpread) / (1 - Self.defaultSpread), 0), 1)
+    }
+
+    /// How far round from flat the records fanned all the way turn, per
+    /// radian round the drum.
+    public var flowFall: Double { 0.35 }
+
+    /// How far sideways a record standing at `turn` moves so that, fanned
+    /// wide, it turns about its cover's middle: its cover centred on its
+    /// place in the shelf.
+    public func restingSlide(turn: Double) -> CGFloat {
+        coverSize / 2 * CGFloat(sin(turn)) * CGFloat(wide)
+    }
+
+    /// How far toward you a record standing at `turn` comes, fanned wide:
+    /// as far as its cover reaches back, so a record swinging through
+    /// spine-on in the middle stays in front of the flatter ones beside it.
+    public func restingPull(turn: Double) -> CGFloat {
+        coverSize * CGFloat(cos(turn)) * CGFloat(wide)
+    }
+
     /// The shelf at `spread`, from three settings: spines only, the bin,
     /// and covers almost flat, with the shelf eased between them.
     static func fan(_ spread: Double)
@@ -79,9 +105,10 @@ public struct RecordShelfGeometry: Equatable, Sendable {
         // Spines only: a spine and a hair, none turned.
         let spines: Fan = (0.105, 0, 0, 0.35)
         let bin: Fan = (0.24, 0.28, 0.35, 0.35)
-        // Nearly a cover apart, so each can turn almost flat and still
-        // clear the next.
-        let flat: Fan = (0.95, 1.3, 0.2, 0.05)
+        // Fanned wide the records turn about their covers' middles, not
+        // their spines (see `wide`): a cover and a little apart, so they
+        // lie side by side, none behind the next.
+        let flat: Fan = (1.04, 0.28, 0.35, 0.35)
         let (from, to, t) = spread < 0.5 ? (spines, bin, spread / 0.5) : (bin, flat, (spread - 0.5) / 0.5)
         func mix(_ a: Double, _ b: Double) -> Double { a + (b - a) * t }
         return (CGFloat(mix(from.pitch, to.pitch)), mix(from.openTurn, to.openTurn),
@@ -135,13 +162,15 @@ public struct RecordShelfGeometry: Equatable, Sendable {
         let front = eyeDistance / (eyeDistance - coverSize * 0.12)
         let reach = max((size.width / 2 - revealMargin) / front - coverSize / 2, 0)
         let wanted = min(max(spineX, -reach), reach)
+        let restingSlide = restingSlide(turn: resting)
+        let restingPull = restingPull(turn: resting)
         return Pose(angle: angle,
                     turn: resting + (flat - resting) * reveal,
                     // To the same depth wherever it stood, a little in front
                     // of the drum, so every opened cover is the same size.
-                    pull: (-spineZ + coverSize * 0.12) * r,
+                    pull: restingPull * (1 - r) + (-spineZ + coverSize * 0.12) * r,
                     lift: coverSize * 0.03 * r,
-                    slide: (wanted - flatCentre) * r,
+                    slide: restingSlide * (1 - r) + (wanted - flatCentre) * r,
                     yaw: Double(tilt.x) * tiltAngle * reveal,
                     pitch: -Double(tilt.y) * tiltAngle * 0.8 * reveal)
     }
@@ -210,15 +239,15 @@ public struct RecordShelfGeometry: Equatable, Sendable {
         // Near the middle the records open only as far as that allows.
         let room = (1 - farSpread) * radius * CGFloat(sin(abs(angle))) / coverSize
         magnitude = min(magnitude, asin(Double(min(max(room, 0), 1))))
-        // Fanned wide, the covers lie almost flat, nearly across the drum:
-        // then none reaches past the spine of the next record in, or the
-        // one standing deep behind it would pass through it.
-        let wide = min(max((spread - Self.defaultSpread) / (1 - Self.defaultSpread), 0), 1)
-        if wide > 0, abs(angle) > firstRecord {
-            let inner = radius * CGFloat(sin(abs(angle)) - sin(abs(angle) - firstRecord))
-            let reach = max(inner - thickness, 0) / coverSize
-            let clear = min(magnitude, asin(Double(min(reach, 1))))
-            magnitude += (clear - magnitude) * wide
+        // Fanned wide, toward flat: flat in the middle, a little less so
+        // further out. A record crossing the middle still swings through
+        // spine-on, in less of the way the wider the fan; all the way, it
+        // is flat on both sides and centred on its place either way.
+        if wide > 0 {
+            let flow = max(.pi / 2 - flowFall * abs(angle), 0.6)
+            let zone = firstRecord * (1 - wide)
+            let swing = zone > 0 ? sin(min(abs(angle) / zone, 1) * .pi / 2) : 1
+            magnitude = magnitude * (1 - wide) + flow * swing * wide
         }
         return angle < 0 ? -magnitude : magnitude
     }
@@ -824,6 +853,10 @@ public struct RecordShelf<Item: Identifiable, Cover: View>: View {
                     }
                 }
             }
+            if let pinned = pinnedLabel(range, layout, geometry) {
+                sectionLabel(pinned.text, at: pinned.point, angle: 0.3)
+                    .zIndex(10)
+            }
             if play != nil, let opened = layout.opened, items.indices.contains(opened) {
                 let (angle, reveal, fold) = layout.target(opened, geometry, offset: offset)
                 let rect = geometry.playButton(
@@ -835,6 +868,28 @@ public struct RecordShelf<Item: Identifiable, Cover: View>: View {
             }
         }
         .frame(width: geometry.size.width, height: geometry.size.height)
+    }
+
+    /// The label of the run the shelf's left edge is in, when the run began
+    /// off the edge and its own label with it: held over the first record
+    /// still showing, and pushed aside by the next run's label as it comes.
+    private func pinnedLabel(_ range: Range<Int>, _ layout: ShelfLayout,
+                             _ geometry: RecordShelfGeometry) -> (text: String, point: CGPoint)? {
+        let shown = range.filter { index in
+            abs(layout.target(index, geometry, offset: offset).angle) < geometry.maxAngle * 0.85
+        }
+        guard let lead = shown.first, lead > 0, let text = section(items[lead]),
+              section(items[lead - 1]) == text else { return nil }
+        func spineTop(_ index: Int) -> CGPoint {
+            geometry.spine(angle: layout.target(index, geometry, offset: offset).angle).topLeft
+        }
+        var point = spineTop(lead)
+        // Room for the label before the next one takes over.
+        let room: CGFloat = 16 + CGFloat(text.count) * 11
+        if let next = shown.first(where: { $0 > lead && section(items[$0]) != text }) {
+            point.x = min(point.x, spineTop(next).x - room)
+        }
+        return (text, point)
     }
 
     /// Drawn only: taps on it are found by the scroll surface's tap.
