@@ -15,8 +15,8 @@ public enum SimilarityReason: Hashable, Sendable {
     case playlists(Int)
     /// Played in the same listening sessions.
     case listenedTogether
-    /// Last.fm lists them as similar.
-    case lastFM
+    /// Deezer lists them as related.
+    case deezer
     /// Only the genre tag is shared. The weakest reason, used to fill a list
     /// that has nothing better.
     case genre(String)
@@ -41,7 +41,7 @@ public enum SimilarityReason: Hashable, Sendable {
         case .playlists(let count):
             count == 1 ? "In a playlist together" : "In \(count) playlists together"
         case .listenedTogether: "Often played together"
-        case .lastFM: "Similar on Last.fm"
+        case .deezer: "Similar on Deezer"
         case .genre(let name): "Also \(name)"
         case .genreAndEra(let name): "\(name), same era"
         }
@@ -92,7 +92,7 @@ public struct ExternalSimilarArtist: Codable, Hashable, Sendable {
 /// "More like this" from what the library already knows: who is credited on
 /// what, who features on whose records, what the listener puts in playlists
 /// together and plays in the same sitting, and the genre tags. An outside
-/// list — Last.fm's — can be folded in per query.
+/// list — Deezer's — can be folded in per query.
 ///
 /// Built once from the whole library and then queried per screen. Every
 /// signal is kept as an inverted index (person → artists, playlist →
@@ -346,8 +346,8 @@ public struct SimilarityIndex: Sendable {
         for entry in external {
             let other = Similarity.key(for: entry.name)
             guard other != subject, displayNames[other] != nil else { continue }
-            signals[other, default: Signals()].lastFM =
-                max(signals[other]?.lastFM ?? 0, min(max(entry.match, 0), 1))
+            signals[other, default: Signals()].deezer =
+                max(signals[other]?.deezer ?? 0, min(max(entry.match, 0), 1))
         }
 
         if let genre = artistGenre[subject] {
@@ -480,7 +480,7 @@ struct Signals {
     var playlists: Double = 0
     var playlistCount = 0
     var sessions: Double = 0
-    var lastFM: Double = 0
+    var deezer: Double = 0
     var genre: String?
     var era: Double = 0
     /// For albums: the share they take from their artist's similarity.
@@ -513,7 +513,7 @@ struct Signals {
         contributions.append((1.2 * saturate(collaboration, 0.5), .collaboration))
         contributions.append((1.0 * saturate(playlists, 1.0), .playlists(playlistCount)))
         contributions.append((0.8 * saturate(sessions, 1.5), .listenedTogether))
-        contributions.append((1.2 * lastFM, .lastFM))
+        contributions.append((1.2 * deezer, .deezer))
         if let inheritedReason {
             contributions.append((inherited, inheritedReason))
         }

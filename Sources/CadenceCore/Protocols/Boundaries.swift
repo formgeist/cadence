@@ -269,9 +269,11 @@ public enum SettingsKey: String, Sendable {
     case scrobblingEnabled, scrobbleService, scrobbleUsername, pendingScrobbles
     /// Follow each file's sample rate on the output device — see #34.
     case matchSampleRate
-    /// Ask Last.fm for similar artists when an artist or album page opens.
-    /// Off unless the listener turns it on: it sends artist names out.
-    case similarArtistsFromLastFM
+    /// Ask Deezer for similar artists when an artist or album page opens.
+    /// Off unless the listener turns it on: it sends artist names out. A new
+    /// key rather than the old `similarArtistsFromLastFM`, so turning on
+    /// Last.fm never counts as agreeing to send names to Deezer.
+    case similarArtistsFromDeezer
     /// How a catalog page lays out its albums: `list` or `grid`.
     case catalogAlbumLayout
     /// Whether the library server runs — see `docs/library-server.md`. Off

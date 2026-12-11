@@ -213,10 +213,10 @@ public enum Migrations {
             }
         }
 
-        // Last.fm's similar-artists answers, cached by folded artist name so
-        // reopening an artist page does not ask again. The list is a JSON
-        // array of `ExternalSimilarArtist`; an empty array is a real answer
-        // ("Last.fm knows no one like them") and is cached too.
+        // Similar-artists answers (Last.fm's then, Deezer's since v20), cached
+        // by folded artist name so reopening an artist page does not ask
+        // again. The list is a JSON array of `ExternalSimilarArtist`; an empty
+        // array is a real answer ("no one like them") and is cached too.
         migrator.registerMigration("v10-similar-artist-cache") { db in
             try db.create(table: "similarArtistCache") { t in
                 t.primaryKey("artistKey", .text)
@@ -392,6 +392,13 @@ public enum Migrations {
                     END
                     """)
             }
+        }
+
+        // Similar artists now come from Deezer. The answers cached from
+        // Last.fm would otherwise be shown as Deezer's for up to 30 days, so
+        // they go, and each artist is asked afresh when its page next opens.
+        migrator.registerMigration("v20-similar-artists-from-deezer") { db in
+            try db.execute(sql: "DELETE FROM similarArtistCache")
         }
 
         return migrator

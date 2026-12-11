@@ -130,7 +130,7 @@ struct SimilarityTests {
                         ExternalSimilarArtist(name: "Not Here", match: 1)]
         let similar = index.artists(similarTo: "Alpha", external: external)
         #expect(similar.map(\.name) == ["Björk"])
-        #expect(similar.first?.reason == .lastFM)
+        #expect(similar.first?.reason == .deezer)
         #expect(index.libraryName(for: "Not Here") == nil)
     }
 
@@ -167,10 +167,10 @@ struct SimilarityTests {
         let subject = album("A", by: "Alpha")
         let other = album("B", by: "Beta")
         let index = SimilarityIndex(albums: [subject, other], playlists: [], plays: [])
-        let artists = [SimilarArtist(name: "Beta", score: 1.2, reason: .lastFM)]
+        let artists = [SimilarArtist(name: "Beta", score: 1.2, reason: .deezer)]
         let similar = index.albums(similarTo: subject.key, artists: artists)
         #expect(similar.map(\.key) == [other.key])
-        #expect(similar.first?.reason == .lastFM)
+        #expect(similar.first?.reason == .deezer)
     }
 
     @Test("A shared player on two albums links the albums themselves")

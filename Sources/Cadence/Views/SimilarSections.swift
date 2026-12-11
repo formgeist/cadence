@@ -3,8 +3,8 @@ import CadenceDesign
 import CadenceCore
 
 /// "Similar artists" at the foot of an artist page: library artists most like
-/// this one, each captioned with why, and — when Last.fm is on — the ones
-/// Last.fm suggests that the library does not have.
+/// this one, each captioned with why, and — when Deezer is on — the ones
+/// Deezer suggests that the library does not have.
 struct SimilarArtistsSection: View {
     @Environment(AppModel.self) private var model
     @Environment(DiscoveryController.self) private var discovery
@@ -20,8 +20,8 @@ struct SimilarArtistsSection: View {
 
     private struct Inputs: Equatable {
         var artist: String
-        var usesLastFM: Bool
-        var lastFMRevision: Int
+        var usesDeezer: Bool
+        var deezerRevision: Int
         var generation: Int
     }
 
@@ -54,8 +54,8 @@ struct SimilarArtistsSection: View {
                 .padding(.bottom, 44)
             }
         }
-        .task(id: Inputs(artist: artist, usesLastFM: discovery.usesLastFM,
-                         lastFMRevision: discovery.lastFMRevision,
+        .task(id: Inputs(artist: artist, usesDeezer: discovery.usesDeezer,
+                         deezerRevision: discovery.deezerRevision,
                          generation: model.libraryGeneration)) {
             let found = await discovery.similarArtists(to: artist, limit: Self.limit)
             guard !Task.isCancelled else { return }
@@ -79,8 +79,8 @@ struct SimilarAlbumsSection: View {
 
     private struct Inputs: Equatable {
         var album: Album.Key
-        var usesLastFM: Bool
-        var lastFMRevision: Int
+        var usesDeezer: Bool
+        var deezerRevision: Int
         var generation: Int
     }
 
@@ -117,8 +117,8 @@ struct SimilarAlbumsSection: View {
                 .padding(.bottom, 44)
             }
         }
-        .task(id: Inputs(album: album, usesLastFM: discovery.usesLastFM,
-                         lastFMRevision: discovery.lastFMRevision,
+        .task(id: Inputs(album: album, usesDeezer: discovery.usesDeezer,
+                         deezerRevision: discovery.deezerRevision,
                          generation: model.libraryGeneration)) {
             let found = await discovery.similarAlbums(to: album, limit: Self.limit)
             guard !Task.isCancelled else { return }
@@ -201,15 +201,16 @@ private struct SimilarArtistCard: View {
     }
 }
 
-/// Last.fm's suggestions the library does not have. Each opens the artist's
-/// Last.fm page in the browser — there is nothing in Cadence to open.
+/// Deezer's suggestions the library does not have. Each opens a Deezer
+/// search for the artist in the browser — there is nothing in Cadence to
+/// open, and the cache keeps names, not Deezer's ids.
 private struct ElsewhereRow: View {
     @Environment(\.openURL) private var openURL
     var artists: [ExternalSimilarArtist]
 
     var body: some View {
         VStack(alignment: .leading, spacing: Tokens.Space.s) {
-            Text("Not in your library · from Last.fm")
+            Text("Not in your library · from Deezer")
                 .font(Tokens.Typography.caption)
                 .foregroundStyle(Tokens.Palette.textMuted)
             ScrollView(.horizontal, showsIndicators: false) {
@@ -219,10 +220,10 @@ private struct ElsewhereRow: View {
                         // mark, and the caption above already says where
                         // these go.
                         CapsuleButton(title: artist.name,
-                                      accessibilityLabel: "\(artist.name) on Last.fm") {
-                            if let url = Self.lastFMURL(for: artist.name) { openURL(url) }
+                                      accessibilityLabel: "\(artist.name) on Deezer") {
+                            if let url = Self.deezerURL(for: artist.name) { openURL(url) }
                         }
-                        .help("Open \(artist.name) on Last.fm")
+                        .help("Find \(artist.name) on Deezer")
                     }
                 }
             }
@@ -230,14 +231,14 @@ private struct ElsewhereRow: View {
         .padding(.top, Tokens.Space.s)
     }
 
-    /// Last.fm's artist pages put `+` for a space and percent-encode the rest.
-    static func lastFMURL(for name: String) -> URL? {
+    /// Deezer's artist search, with the name as one percent-encoded path
+    /// segment.
+    static func deezerURL(for name: String) -> URL? {
         var allowed = CharacterSet.alphanumerics
-        allowed.insert(charactersIn: "-._~ ")
+        allowed.insert(charactersIn: "-._~")
         guard let encoded = name.addingPercentEncoding(withAllowedCharacters: allowed) else {
             return nil
         }
-        return URL(string: "https://www.last.fm/music/"
-                   + encoded.replacingOccurrences(of: " ", with: "+"))
+        return URL(string: "https://www.deezer.com/search/\(encoded)/artist")
     }
 }

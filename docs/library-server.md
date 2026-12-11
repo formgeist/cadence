@@ -864,7 +864,7 @@ cannot reopen itself and says so.
 **What the paired library is built from.** `AppContainer` puts
 `RemoteLibraryStore` under `AppModel`, `RemoteArtworkStore` under the artwork
 loader and Now Playing, and `RemoteTrackSource` under `SFBPlayerEngine`.
-Listening history and Last.fm answers are kept on this Mac, in
+Listening history and Deezer's similar-artist answers are kept on this Mac, in
 `Application Support/Cadence/Remote/<fingerprint>/history.sqlite`, since the
 paired library cannot hold them. Metadata, covers and downloaded tracks are in
 `Caches/Cadence/Remote/<fingerprint>/`. Forgetting the Mac removes both.
