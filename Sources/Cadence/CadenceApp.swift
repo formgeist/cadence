@@ -102,7 +102,7 @@ final class AppContainer {
     /// The flags that run Cadence without a window.
     nonisolated static let headlessFlags: Set<String> = [
         "--snapshot", "--scan", "--serve", "--share-demo", "--bench", "--a11y",
-        "--play", "--audio-check", "--fonts",
+        "--play", "--audio-check", "--fonts", "--shelf-demo",
     ]
 
     nonisolated static func isHeadless(_ arguments: [String]) -> Bool {
@@ -837,6 +837,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         NSApp.setActivationPolicy(.regular)
         NSApp.activate(ignoringOtherApps: true)
+
+        if ShelfDemo.isRequested {
+            Task { @MainActor in
+                do { try await ShelfDemo.open() } catch {
+                    FileHandle.standardError.write(Data("Shelf demo failed: \(error)\n".utf8))
+                    exit(1)
+                }
+            }
+            return
+        }
 
         // A trackpad scroll reaches a background window without activating
         // it — standard AppKit behaviour, unlike a click — so scrolling the

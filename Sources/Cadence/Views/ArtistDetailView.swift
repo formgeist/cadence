@@ -251,14 +251,40 @@ struct AlbumSection: View {
 }
 
 
+/// A layout choice the segmented icon picker can offer.
+protocol AlbumLayoutOption: CaseIterable, Identifiable, Equatable
+where AllCases: RandomAccessCollection {
+    var systemImage: String { get }
+    var help: String { get }
+    /// The choices this Mac can show. All of them, unless one needs a
+    /// newer macOS.
+    static var offered: [Self] { get }
+}
+
+extension AlbumLayoutOption {
+    static var offered: [Self] { Array(allCases) }
+}
+
+extension AppModel.ArtistAlbumLayout: AlbumLayoutOption {}
+extension AppModel.LibraryAlbumLayout: AlbumLayoutOption {
+    /// The shelf follows its scroll view with `onScrollGeometryChange`,
+    /// which macOS 14 lacks.
+    static var offered: [Self] {
+        if #available(macOS 15, *) { Array(allCases) } else { [.grid] }
+    }
+}
+
+/// The Albums tab's grid/shelf switch.
+typealias LibraryAlbumLayoutPicker = AlbumLayoutPicker<AppModel.LibraryAlbumLayout>
+
 /// The list/grid switch beside an album page's header — shared by the artist
 /// and genre screens, each of which keeps its own choice.
-struct AlbumLayoutPicker: View {
-    @Binding var layout: AppModel.ArtistAlbumLayout
+struct AlbumLayoutPicker<Layout: AlbumLayoutOption>: View {
+    @Binding var layout: Layout
 
     var body: some View {
         HStack(spacing: 2) {
-            ForEach(AppModel.ArtistAlbumLayout.allCases) { option in
+            ForEach(Layout.offered) { option in
                 let isSelected = layout == option
                 Button { layout = option } label: {
                     CadenceIcon(option.systemImage, size: 13)
