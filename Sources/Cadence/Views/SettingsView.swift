@@ -154,9 +154,8 @@ struct SettingsView: View {
 }
 
 /// Similar artists and albums are worked out from the library alone unless
-/// this is on. Its own switch rather than riding on scrobbling: it needs no
-/// Last.fm account, and it sends different things — the names of the artists
-/// you open, not what you play.
+/// this is on. It asks Deezer, which needs no account, and it sends the
+/// names of the artists you open — nothing about what you play.
 private struct DiscoverySettings: View {
     @Environment(DiscoveryController.self) private var discovery
 
@@ -165,29 +164,29 @@ private struct DiscoverySettings: View {
 
         VStack(alignment: .leading, spacing: Tokens.Space.l) {
             SettingsRow(
-                "Similar artists from Last.fm",
-                caption: discovery.isLastFMAvailable
-                    ? "Ask Last.fm which artists are alike when you open an artist or album. "
+                "Similar artists from Deezer",
+                caption: discovery.isDeezerAvailable
+                    ? "Ask Deezer which artists are alike when you open an artist or album. "
                         + "Sends the artist's name; answers are kept for 30 days. "
                         + "Without it, suggestions come from your tags, playlists and history."
-                    : "This build has no Last.fm API key. "
+                    : "Not available in preview mode. "
                         + "Suggestions come from your tags, playlists and history."
             ) {
-                Toggle("", isOn: $discovery.usesLastFM)
+                Toggle("", isOn: $discovery.usesDeezer)
                     .labelsHidden()
                     .toggleStyle(.switch)
                     .tint(Tokens.Palette.accent)
-                    .disabled(!discovery.isLastFMAvailable)
-                    .accessibilityLabel("Similar artists from Last.fm")
+                    .disabled(!discovery.isDeezerAvailable)
+                    .accessibilityLabel("Similar artists from Deezer")
             }
 
             // Shown with the switch on or off: turning it off keeps the
             // answers, and this is how to be rid of them.
-            if discovery.isLastFMAvailable {
-                SettingsRow("Saved Last.fm answers", caption: refreshCaption) {
+            if discovery.isDeezerAvailable {
+                SettingsRow("Saved Deezer answers", caption: refreshCaption) {
                     CapsuleButton(title: discovery.isRefreshing ? "Refreshing…" : "Refresh",
-                                  accessibilityLabel: "Refresh Last.fm answers") {
-                        Task { await discovery.refreshLastFM() }
+                                  accessibilityLabel: "Refresh Deezer answers") {
+                        Task { await discovery.refreshDeezer() }
                     }
                     .disabled(discovery.isRefreshing || (discovery.cachedArtistCount ?? 0) == 0)
                 }

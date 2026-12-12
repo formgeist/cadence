@@ -332,11 +332,10 @@ final class AppContainer {
             playLog?.trackStarted(track)
         }
 
-        // Preview mode has no lookup, so design review never reaches Last.fm.
+        // Preview mode has no lookup, so design review never reaches Deezer.
         let lookup: SimilarArtistLookup? = switch mode {
         case .live:
-            SimilarArtistLookup(source: LastFMSimilarArtists(apiKey: LastFMCredentials.apiKey),
-                                cache: similarCache)
+            SimilarArtistLookup(source: DeezerSimilarArtists(), cache: similarCache)
         case .preview: nil
         }
         discovery = DiscoveryController(model: model, playLog: playLog, settings: settings,

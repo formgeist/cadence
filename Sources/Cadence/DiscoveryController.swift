@@ -4,7 +4,7 @@ import CadenceCore
 
 /// Similar artists and albums for the detail pages. Owns the
 /// `SimilarityIndex` and keeps it in step with the library, the playlists and
-/// the listening history, and adds Last.fm's answers when the listener has
+/// the listening history, and adds Deezer's answers when the listener has
 /// turned that on.
 ///
 /// The index is rebuilt lazily — on the next query after anything it is built
@@ -16,26 +16,26 @@ final class DiscoveryController {
     struct ArtistResults: Equatable {
         /// Artists in the library, strongest first.
         var inLibrary: [SimilarArtist] = []
-        /// Last.fm's suggestions that are not in the library, for the
-        /// listener to look up. Empty when Last.fm is off.
+        /// Deezer's suggestions that are not in the library, for the
+        /// listener to look up. Empty when Deezer is off.
         var elsewhere: [ExternalSimilarArtist] = []
     }
 
     /// Off by default: turning it on sends the names of artists the listener
-    /// opens to Last.fm.
-    var usesLastFM: Bool {
-        didSet { settings.set(usesLastFM, forKey: .similarArtistsFromLastFM) }
+    /// opens to Deezer.
+    var usesDeezer: Bool {
+        didSet { settings.set(usesDeezer, forKey: .similarArtistsFromDeezer) }
     }
 
-    /// False when the build has no Last.fm API key, or in preview mode.
-    var isLastFMAvailable: Bool { lookup?.isConfigured ?? false }
+    /// False in preview mode, which never reaches Deezer.
+    var isDeezerAvailable: Bool { lookup?.isConfigured ?? false }
 
-    /// How many artists have a Last.fm answer stored. Nil until counted.
+    /// How many artists have a Deezer answer stored. Nil until counted.
     private(set) var cachedArtistCount: Int?
     private(set) var isRefreshing = false
-    /// Bumped by `refreshLastFM`, so an artist or album page already on
+    /// Bumped by `refreshDeezer`, so an artist or album page already on
     /// screen asks again instead of keeping the answer it had.
-    private(set) var lastFMRevision = 0
+    private(set) var deezerRevision = 0
 
     private let model: AppModel
     private let playLog: PlayLogController
@@ -60,22 +60,22 @@ final class DiscoveryController {
         self.playLog = playLog
         self.settings = settings
         self.lookup = lookup
-        usesLastFM = settings.bool(forKey: .similarArtistsFromLastFM) ?? false
+        usesDeezer = settings.bool(forKey: .similarArtistsFromDeezer) ?? false
     }
 
     func countCachedArtists() async {
         cachedArtistCount = await lookup?.cachedCount() ?? 0
     }
 
-    /// Forgets Last.fm's stored answers. Each artist is asked again the next
+    /// Forgets Deezer's stored answers. Each artist is asked again the next
     /// time its page opens; a page on screen now asks straight away.
-    func refreshLastFM() async {
+    func refreshDeezer() async {
         guard let lookup, !isRefreshing else { return }
         isRefreshing = true
         defer { isRefreshing = false }
         try? await lookup.clearCache()
         cachedArtistCount = await lookup.cachedCount()
-        lastFMRevision += 1
+        deezerRevision += 1
     }
 
     func similarArtists(to name: String, limit: Int = 12) async -> ArtistResults {
@@ -98,7 +98,7 @@ final class DiscoveryController {
     }
 
     private func externalSimilar(to artist: String) async -> [ExternalSimilarArtist] {
-        guard usesLastFM, let lookup else { return [] }
+        guard usesDeezer, let lookup else { return [] }
         let result = await lookup.similarArtists(to: artist)
         // Keeps the Preferences figure honest once a new artist is cached.
         cachedArtistCount = await lookup.cachedCount()

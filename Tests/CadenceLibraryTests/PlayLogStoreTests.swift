@@ -2,6 +2,7 @@ import Testing
 import Foundation
 @testable import CadenceLibrary
 import CadenceCore
+import GRDB
 
 @Suite("SQLite store: play history")
 struct PlayLogStoreTests {
@@ -67,5 +68,28 @@ struct SimilarArtistCacheStoreTests {
         try await second.clearSimilarArtistCache()
         #expect(try await second.similarArtistCacheCount() == 0)
         #expect(try await second.cachedSimilarArtists(forKey: "radiohead") == nil)
+    }
+    @Test("Upgrading drops answers cached from Last.fm, so none show as Deezer's")
+    func lastFMAnswersDropped() async throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("cadence-similar-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let url = directory.appendingPathComponent("library.sqlite")
+
+        do {
+            let queue = try DatabaseQueue(path: url.path,
+                                          configuration: Migrations.configuration())
+            try Migrations.migrator.migrate(queue, upTo: "v19-catalog-revision")
+            try await queue.write { db in
+                try db.execute(sql: """
+                    INSERT INTO similarArtistCache (artistKey, fetchedAt, artists)
+                    VALUES ('radiohead', 0, '[{"name":"Beck","match":0.8}]')
+                    """)
+            }
+        }
+
+        let store = try SQLiteLibraryStore(url: url)
+        #expect(try await store.similarArtistCacheCount() == 0)
     }
 }

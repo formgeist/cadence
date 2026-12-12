@@ -8,38 +8,44 @@ public protocol SimilarArtistSource: Sendable {
     func similarArtists(to artist: String) async throws -> [ExternalSimilarArtist]
 }
 
-/// Last.fm's `artist.getSimilar`. Read-only and unsigned: it needs the app's
-/// API key but no shared secret and no signed-in account, so it works whether
-/// or not scrobbling is connected.
-public struct LastFMSimilarArtists: SimilarArtistSource {
-    private let apiKey: String
+/// Deezer's related artists. Two public, keyless requests: a search turns
+/// the name into Deezer's artist id, then `artist/{id}/related` lists up to
+/// twenty artists, most alike first. No account and no API key, so it is
+/// always configured.
+///
+/// Replaced Last.fm's `artist.getSimilar` once Last.fm began answering every
+/// read method with error 33, "Pro Required".
+public struct DeezerSimilarArtists: SimilarArtistSource {
     private let session: URLSession
-    private let endpoint = URL(string: "https://ws.audioscrobbler.com/2.0/")!
-    /// How many Last.fm returns. More than the screen shows, because only
-    /// the ones the library has are shown as cards.
-    private let limit: Int
+    private let base = URL(string: "https://api.deezer.com/")!
+    /// How many search results to look through for the exact name before
+    /// settling for Deezer's best guess.
+    private let searchLimit = 10
 
-    public init(apiKey: String, session: URLSession = .shared, limit: Int = 100) {
-        self.apiKey = apiKey
+    public init(session: URLSession = .shared) {
         self.session = session
-        self.limit = limit
     }
 
-    public var isConfigured: Bool { !apiKey.isEmpty }
+    public var isConfigured: Bool { true }
 
     public func similarArtists(to artist: String) async throws -> [ExternalSimilarArtist] {
-        guard isConfigured else { throw SimilarArtistError.notConfigured }
-        var components = URLComponents(url: endpoint, resolvingAgainstBaseURL: false)!
-        components.queryItems = [
-            URLQueryItem(name: "method", value: "artist.getSimilar"),
-            URLQueryItem(name: "artist", value: artist),
-            // Lets Last.fm map a misspelt or variant name to the artist it
-            // knows, instead of answering "artist not found".
-            URLQueryItem(name: "autocorrect", value: "1"),
-            URLQueryItem(name: "limit", value: String(limit)),
-            URLQueryItem(name: "api_key", value: apiKey),
-            URLQueryItem(name: "format", value: "json"),
-        ]
+        let found = try Self.parseArtists(
+            await get("search/artist", ["q": artist, "limit": String(searchLimit)]))
+        guard let match = Self.bestMatch(for: artist, in: found) else { return [] }
+        let related = try Self.parseArtists(
+            await get("artist/\(match.id)/related", ["limit": "20"]))
+        return Self.ranked(related.map(\.name))
+    }
+
+    private func get(_ path: String, _ query: [String: String]) async throws -> Data {
+        var components = URLComponents(url: base.appendingPathComponent(path),
+                                       resolvingAgainstBaseURL: false)!
+        components.queryItems = query.sorted { $0.key < $1.key }
+            .map { URLQueryItem(name: $0.key, value: $0.value) }
+        // URLComponents leaves `+` alone, and the server reads it as a space:
+        // "Florence + the Machine" would search for "Florence   the Machine".
+        components.percentEncodedQuery = components.percentEncodedQuery?
+            .replacingOccurrences(of: "+", with: "%2B")
         let data: Data
         let response: URLResponse
         do {
@@ -48,45 +54,59 @@ public struct LastFMSimilarArtists: SimilarArtistSource {
             throw SimilarArtistError.transient(error.localizedDescription)
         }
         if let http = response as? HTTPURLResponse, http.statusCode >= 500 {
-            throw SimilarArtistError.transient("Last.fm returned \(http.statusCode).")
+            throw SimilarArtistError.transient("Deezer returned \(http.statusCode).")
         }
-        return try Self.parse(data)
+        return data
     }
 
-    /// `{"similarartists": {"artist": [{"name": "…", "match": "0.83"}, …]}}`.
-    /// `match` arrives as a string. Error 6 ("artist not found") is an answer —
-    /// Last.fm has nothing — not a failure, so it parses to an empty list that
-    /// can be cached like any other.
-    static func parse(_ data: Data) throws -> [ExternalSimilarArtist] {
+    struct Artist: Equatable {
+        var id: Int
+        var name: String
+    }
+
+    /// `{"data": [{"id": 399, "name": "Radiohead", …}, …], "total": 20}`, the
+    /// shape of both the search and the related list. Errors come back with a
+    /// 200 as `{"error": {"type": "…", "message": "…", "code": 800}}`. Code
+    /// 800, "no data", is an answer — Deezer has nothing — so it parses to an
+    /// empty list that can be cached like any other.
+    static func parseArtists(_ data: Data) throws -> [Artist] {
         guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
             throw SimilarArtistError.malformedResponse
         }
-        if let code = json["error"] as? Int {
+        if let error = json["error"] as? [String: Any] {
+            let code = error["code"] as? Int ?? 0
             switch code {
-            case 6: return []
-            case 8, 11, 16, 29: throw SimilarArtistError.transient("Last.fm error \(code)")
-            default: throw SimilarArtistError.rejected(json["message"] as? String ?? "Last.fm error \(code)")
+            case 800: return []
+            // 4 is the quota (50 requests every 5 seconds); 700 "service busy".
+            case 4, 700: throw SimilarArtistError.transient("Deezer error \(code)")
+            default:
+                throw SimilarArtistError.rejected(error["message"] as? String ?? "Deezer error \(code)")
             }
         }
-        guard let container = json["similarartists"] as? [String: Any] else {
+        guard let rows = json["data"] as? [[String: Any]] else {
             throw SimilarArtistError.malformedResponse
         }
-        // A single result comes back as an object rather than an array.
-        let rows: [[String: Any]]
-        if let list = container["artist"] as? [[String: Any]] {
-            rows = list
-        } else if let one = container["artist"] as? [String: Any] {
-            rows = [one]
-        } else {
-            rows = []
-        }
         return rows.compactMap { row in
-            guard let name = row["name"] as? String, !name.isEmpty else { return nil }
-            let match: Double
-            if let text = row["match"] as? String { match = Double(text) ?? 0 }
-            else if let number = row["match"] as? Double { match = number }
-            else { match = 0 }
-            return ExternalSimilarArtist(name: name, match: match)
+            guard let id = row["id"] as? Int,
+                  let name = row["name"] as? String, !name.isEmpty else { return nil }
+            return Artist(id: id, name: name)
+        }
+    }
+
+    /// The search result whose name folds to the same key as the one asked
+    /// about, so "Bjork" finds "Björk"; failing that, Deezer's own first pick,
+    /// which copes with a misspelling.
+    static func bestMatch(for name: String, in results: [Artist]) -> Artist? {
+        let key = Similarity.key(for: name)
+        return results.first { Similarity.key(for: $0.name) == key } ?? results.first
+    }
+
+    /// Deezer gives an order but no score. The first artist matches 1, and
+    /// each one after it a step less, down to 1/n for the last.
+    static func ranked(_ names: [String]) -> [ExternalSimilarArtist] {
+        let count = Double(names.count)
+        return names.enumerated().map { index, name in
+            ExternalSimilarArtist(name: name, match: (count - Double(index)) / count)
         }
     }
 }
@@ -174,7 +194,7 @@ public actor SimilarArtistLookup {
     }
 
     /// Drops every cached answer rather than refetching them all: asking
-    /// Last.fm about hundreds of artists at once would run into its rate
+    /// Deezer about hundreds of artists at once would run into its rate
     /// limit, and most of them may never be opened again. Each one is asked
     /// again the next time its page opens. A fetch already in flight still
     /// lands, which is fine — it is a fresh answer.
