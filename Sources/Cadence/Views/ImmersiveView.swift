@@ -9,8 +9,14 @@ struct ImmersiveView: View {
     @Environment(AppModel.self) private var model
     @Environment(PlaybackController.self) private var playback
     @Environment(ArtworkLoader.self) private var artworkLoader
+    @Environment(DiscoveryController.self) private var discovery
 
     @State private var isHovering = false
+    /// The Mac's appearance, which `auto` lighting follows. Read from the
+    /// system rather than the environment: the app forces dark everywhere.
+    @State private var systemIsDark = SystemAppearance.isDark
+    /// Covers for the turntable's record bin: albums like the one playing.
+    @State private var binArtworkIDs: [Artwork.ID] = []
 
     private var bloom: (primary: Color, secondary: Color) {
         artworkLoader.bloomColors(for: playback.currentTrack?.artworkID)
@@ -20,6 +26,9 @@ struct ImmersiveView: View {
     var body: some View {
         ZStack(alignment: .bottom) {
             backgroundLayer
+
+            // Under the caption and controls, not over them.
+            bottomScrim
 
             VStack(spacing: 0) {
                 topBar
@@ -31,8 +40,6 @@ struct ImmersiveView: View {
             band
                 .contentShape(Rectangle())
                 .animatedHover($isHovering)
-
-            bottomScrim
         }
         .transition(.opacity)
         // A finished queue clears currentTrack (`PlaybackController.stop()`),
@@ -54,6 +61,12 @@ struct ImmersiveView: View {
                 startPoint: .top, endPoint: .bottom
             )
             AmbientBloom(primary: bloom.primary, secondary: bloom.secondary)
+
+            // The turntable is a photograph of a room, so it fills the
+            // window edge to edge instead of sitting in the stage.
+            if model.immersiveStyle == .turntable {
+                turntableScene.transition(.opacity)
+            }
         }
         .ignoresSafeArea()
     }
@@ -63,6 +76,11 @@ struct ImmersiveView: View {
             TrafficLightSpacer()
             Wordmark(isPlaying: playback.isPlaying)
             Spacer()
+            if model.immersiveStyle == .turntable {
+                lightingPicker
+                    .transition(.opacity)
+            }
+            stylePicker
             Button { model.isImmersive = false } label: {
                 Text("Close")
                     .font(Tokens.Typography.sans(13, .semibold))
@@ -80,6 +98,33 @@ struct ImmersiveView: View {
         .frame(height: Tokens.Layout.titleBarHeight)
     }
 
+    /// Cover | Turntable as icons, styled like the artist page's list/grid
+    /// switch.
+    private var stylePicker: some View {
+        IconSegmentedPicker(
+            options: AppModel.ImmersiveStyle.allCases,
+            selection: Binding(get: { model.immersiveStyle },
+                               set: { model.immersiveStyle = $0 }),
+            systemImage: \.systemImage, help: \.help)
+    }
+
+    /// Auto | Day | Night for the turntable room.
+    private var lightingPicker: some View {
+        IconSegmentedPicker(
+            options: AppModel.ImmersiveLighting.allCases,
+            selection: Binding(get: { model.immersiveLighting },
+                               set: { model.immersiveLighting = $0 }),
+            systemImage: \.systemImage, help: \.help)
+    }
+
+    private var isNight: Bool {
+        switch model.immersiveLighting {
+        case .auto: systemIsDark
+        case .day: false
+        case .night: true
+        }
+    }
+
     /// Flexible: it takes whatever height is left once the top bar and a
     /// *fixed* bottom reservation — `immersiveBandHeight`, not band's own
     /// (title-dependent) size — have theirs. Reserving a constant amount
@@ -90,6 +135,21 @@ struct ImmersiveView: View {
     /// still shrinks below its usual 540pt when the window itself is tight,
     /// rather than overflowing into the reserved band space.
     private var stage: some View {
+        ZStack {
+            switch model.immersiveStyle {
+            case .cover: coverStage.transition(.opacity)
+            case .turntable: Color.clear
+            }
+        }
+        .padding(.bottom, Tokens.Layout.immersiveBandHeight)
+    }
+
+    private var artworkLabel: String? {
+        playback.currentTrack.map { "Artwork for \($0.albumTitle)" }
+    }
+
+    /// The cover on its own, as large as the stage allows up to 540pt.
+    private var coverStage: some View {
         GeometryReader { geometry in
             let side = min(
                 Tokens.Layout.immersiveArt,
@@ -102,15 +162,75 @@ struct ImmersiveView: View {
                 captionSize: 11,
                 stripe: 10,
                 displaySize: 600,
-                accessibilityLabel: playback.currentTrack.map {
-                    "Artwork for \($0.albumTitle)"
-                }
+                accessibilityLabel: artworkLabel
             )
             .frame(width: side, height: side)
             .shadow(color: .black.opacity(0.72), radius: 55, y: 30)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .padding(.bottom, Tokens.Layout.immersiveBandHeight)
+    }
+
+    /// Full-bleed, with a soft shade under the top bar so the wordmark and
+    /// Close stay readable against the wall.
+    private var turntableScene: some View {
+        let track = playback.currentTrack
+        return TurntableStage(
+            artworkID: track?.artworkID,
+            posterArtworkID: track.flatMap {
+                model.artworkID(forArtist: $0.albumArtist) ?? model.artworkID(forArtist: $0.artist)
+            },
+            binArtworkIDs: binArtworkIDs,
+            isNight: isNight,
+            isPlaying: playback.isPlaying,
+            progress: playback.progress.fraction,
+            accessibilityLabel: artworkLabel
+        )
+        .overlay(alignment: .top) {
+            LinearGradient(colors: [.black.opacity(0.5), .clear],
+                           startPoint: .top, endPoint: .bottom)
+                .frame(height: 110)
+                .allowsHitTesting(false)
+        }
+        .task(id: track?.albumKey) {
+            guard let key = track?.albumKey else { return }
+            let found = await discovery.similarAlbums(to: key, limit: Self.binSize)
+            guard !Task.isCancelled else { return }
+            binArtworkIDs = binCovers(similar: found.map(\.key), playing: key)
+        }
+        .onReceive(DistributedNotificationCenter.default()
+            .publisher(for: SystemAppearance.didChange)
+            .receive(on: RunLoop.main)) { _ in
+            systemIsDark = SystemAppearance.isDark
+        }
+    }
+
+    /// Records the bin holds.
+    private static let binSize = 14
+
+    /// Similar albums first, strongest at the front. A library too small or
+    /// too new for the similarity index to say much is topped up with other
+    /// albums from it, picked the same way each time for the same record so
+    /// the bin does not reshuffle while it plays.
+    private func binCovers(similar: [Album.Key], playing: Album.Key) -> [Artwork.ID] {
+        var ids = similar.compactMap { model.album(for: $0)?.artworkID }
+        guard ids.count < Self.binSize else { return Array(ids.prefix(Self.binSize)) }
+
+        let others = model.albums.filter {
+            $0.albumArtist != playing.albumArtist && !similar.contains($0.key) && $0.artworkID != nil
+        }
+        guard !others.isEmpty else { return ids }
+        var seed = playing.title.unicodeScalars.reduce(UInt64(playing.albumArtist.count)) {
+            $0 &* 31 &+ UInt64($1.value)
+        }
+        var picked = Set<Int>()
+        while ids.count < Self.binSize, picked.count < others.count {
+            seed = seed &* 6364136223846793005 &+ 1442695040888963407
+            let index = Int((seed >> 33) % UInt64(others.count))
+            if picked.insert(index).inserted, let id = others[index].artworkID {
+                ids.append(id)
+            }
+        }
+        return ids
     }
 
     /// Anchored to the window's bottom edge as its own `ZStack` layer
@@ -228,14 +348,23 @@ struct ImmersiveView: View {
     /// Legibility for the caption and badges, which — unlike the transport
     /// controls — stay visible whether or not the pointer is hovering.
     private var bottomScrim: some View {
-        LinearGradient(
-            stops: [
+        let turntable = model.immersiveStyle == .turntable
+        // The room is bright by day and the bin sits behind the caption, so
+        // the turntable's shade is taller and darker, eased in so it reads
+        // as dusk at the floor rather than a band.
+        let stops: [Gradient.Stop] = turntable
+            ? [
+                .init(color: .black.opacity(0), location: 0),
+                .init(color: .black.opacity(0.35), location: 0.35),
+                .init(color: .black.opacity(0.7), location: 0.65),
+                .init(color: .black.opacity(0.88), location: 1),
+            ]
+            : [
                 .init(color: .black.opacity(0), location: 0),
                 .init(color: .black.opacity(0.46), location: 1),
-            ],
-            startPoint: .top, endPoint: .bottom
-        )
-        .frame(height: 260)
+            ]
+        return LinearGradient(stops: stops, startPoint: .top, endPoint: .bottom)
+        .frame(height: turntable ? 520 : 260)
         .frame(maxWidth: .infinity)
         .allowsHitTesting(false)
     }
@@ -278,6 +407,60 @@ private struct AmbientBloom: View {
             withAnimation(.easeInOut(duration: 26).repeatForever(autoreverses: true)) {
                 drift = true
             }
+        }
+    }
+}
+
+/// The Mac's light or dark appearance, whatever the app itself is showing.
+enum SystemAppearance {
+    static let didChange = Notification.Name("AppleInterfaceThemeChangedNotification")
+
+    static var isDark: Bool {
+        UserDefaults.standard.string(forKey: "AppleInterfaceStyle") == "Dark"
+    }
+}
+
+/// A row of icon buttons choosing one of `options`, styled like the artist
+/// page's list/grid switch.
+private struct IconSegmentedPicker<Option: Identifiable & Equatable>: View {
+    var options: [Option]
+    @Binding var selection: Option
+    var systemImage: KeyPath<Option, String>
+    var help: KeyPath<Option, String>
+
+    var body: some View {
+        HStack(spacing: 2) {
+            ForEach(options) { option in
+                let isSelected = selection == option
+                Button {
+                    withAnimation(Tokens.Motion.controls) { selection = option }
+                } label: {
+                    CadenceIcon(option[keyPath: systemImage], size: 13)
+                        .foregroundStyle(isSelected
+                                         ? Tokens.Palette.textPrimary
+                                         : Tokens.Palette.textSecondary)
+                        .frame(width: 34, height: 28)
+                        .background {
+                            RoundedRectangle(cornerRadius: Tokens.Radius.control,
+                                             style: .continuous)
+                                .fill(isSelected ? Tokens.Palette.navActive : .clear)
+                        }
+                        .contentShape(Rectangle())
+                }
+                .plainControl()
+                .help(option[keyPath: help])
+                .accessibilityLabel(option[keyPath: help])
+                .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
+            }
+        }
+        .padding(2)
+        .background {
+            RoundedRectangle(cornerRadius: Tokens.Radius.card, style: .continuous)
+                .fill(Tokens.Palette.fieldBackground)
+        }
+        .overlay {
+            RoundedRectangle(cornerRadius: Tokens.Radius.card, style: .continuous)
+                .strokeBorder(Tokens.Palette.fieldBorder, lineWidth: 1)
         }
     }
 }
