@@ -981,10 +981,11 @@ public struct RecordShelf<Item: Identifiable, Cover: View>: View {
         var list: [(label: String, first: Int)] = []
         for index in items.indices {
             guard let label = section(items[index]), list.last?.label != label else { continue }
-            // A run between two of one label, as an Æ sorted in among the
-            // A's: folded into them, so the strip shows A once.
-            if list.count >= 2, list[list.count - 2].label == label {
-                list.removeLast()
+            // A few short runs between two of one label, as an Æ and an Ø
+            // sorted in among the A's: folded into them, so the strip shows
+            // A once.
+            if let back = list.suffix(4).dropLast().lastIndex(where: { $0.label == label }) {
+                list.removeSubrange((back + 1)...)
                 continue
             }
             list.append((label, index))

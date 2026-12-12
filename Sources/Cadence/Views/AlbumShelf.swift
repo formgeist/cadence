@@ -58,7 +58,9 @@ struct AlbumShelf: View {
             let thisYear = Calendar.current.isDate(album.dateAdded, equalTo: .now, toGranularity: .year)
             return (thisYear ? Self.month : Self.monthAndYear).string(from: album.dateAdded)
         case .alphabetical:
-            guard let first = album.title.first else { return nil }
+            // Á under A, as the iPhone files it.
+            guard let first = album.title.folding(options: [.diacriticInsensitive, .caseInsensitive],
+                                                  locale: nil).first else { return nil }
             return first.isLetter ? String(first).uppercased() : "#"
         }
     }
