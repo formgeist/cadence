@@ -12,6 +12,9 @@ concurrency:
 jobs:
   build-and-test:
     runs-on: macos-15
+    # A run takes about 15 minutes with a warm cache, longer with a cold one.
+    # Without a limit a hung test holds the runner for GitHub's 6 hours.
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
 
@@ -43,8 +46,12 @@ jobs:
 
       # Run swift-testing directly — the Makefile's TESTING_LIB flags point at
       # a Command Line Tools path that does not exist under a full Xcode.
+      # The tests take about 6 minutes on a warm cache; the build before them
+      # took about 17 on a cold one. A hang fails here instead of
+      # running into the job's limit.
       - name: Test
         run: swift test
+        timeout-minutes: 30
 
       # CadenceCore, CadenceDesign, CadenceRemote and CadenceLocal (with
       # CadenceLibrary and CadenceServer) must keep building for iOS.
