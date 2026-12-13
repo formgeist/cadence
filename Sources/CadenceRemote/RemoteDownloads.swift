@@ -263,15 +263,19 @@ public struct RemoteDownloads: Sendable {
     }
 
     /// The song ids and cover ids every downloaded album and playlist lists.
+    /// A song's own cover counts too: a playlist's songs come from albums
+    /// that may not be downloaded, and their covers are kept with it.
     private func inUse() -> (songs: Set<String>, covers: Set<String>) {
         var songs = Set<String>()
         var covers = Set<String>()
         for album in albums() {
             songs.formUnion((album.song ?? []).map(\.id))
+            covers.formUnion((album.song ?? []).compactMap(\.coverArt))
             if let art = album.coverArt { covers.insert(art) }
         }
         for playlist in playlists() {
             songs.formUnion((playlist.entry ?? []).map(\.id))
+            covers.formUnion((playlist.entry ?? []).compactMap(\.coverArt))
             if let art = playlist.coverArt { covers.insert(art) }
         }
         return (songs, covers)
