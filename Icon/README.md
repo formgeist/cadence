@@ -1,10 +1,21 @@
 # App icon
 
-Variant 2a: red grooved disc on a black squircle.
+A darkened record on a dark tile, with a red C cut into its grooves.
 
-`AppIcon.iconset/` is the source. `Scripts/make-app.sh` runs `iconutil` over it
-and writes `Contents/Resources/AppIcon.icns` into the bundle, so the `.icns` is
-a build product and is not tracked.
+`make-icons.swift` draws every icon, the iOS ones included, so change the
+artwork there and run it again rather than editing the PNGs:
+
+```bash
+swift Icon/make-icons.swift ../cadence-ios/CadenceiOS/Assets.xcassets
+```
+
+Without the argument it writes only the Mac iconset. With it, it also writes
+`AppIcon.appiconset/AppIcon.png` and the grey `AppIconDev.appiconset/AppIconDev.png`
+in the iOS app's asset catalog, which then need committing in cadence-ios.
+
+`AppIcon.iconset/` is what the Mac build reads. `Scripts/make-app.sh` runs
+`iconutil` over it and writes `Contents/Resources/AppIcon.icns` into the
+bundle, so the `.icns` is a build product and is not tracked.
 
 | File | Pixels |
 |---|---|
@@ -18,27 +29,24 @@ a build product and is not tracked.
 
 The `@2x` name and the plain name one step up are the same image at the same
 pixel size — that duplication is what the `.iconset` format expects, not a
-mistake. `icon_512x512@2x.png` doubles as the 1024 master.
-
-To build one by hand:
-
-```bash
-iconutil -c icns Icon/AppIcon.iconset -o AppIcon.icns
-```
+mistake.
 
 ## Notes on the artwork
 
-Corners are transparent and the squircle is baked into the artwork, as
-`.iconset` expects. No drop shadow is baked in; macOS adds one.
+The record is a dark warm brown, lighter than the tile so it still stands
+out. Only the C is red: the whole grooved band from the label to the rim,
+open 60° to the right with square ends. Its grooves are light lines with a
+dark line beside them, as on the earlier all-red disc.
 
-Groove detail is coarsened at 128 and 64 and removed at 32 and 16, so the small
-renderings stay legible rather than turning into moiré.
+The disc's radius is 31% of the tile's side, centred on both axes. Its light
+falls straight from above, and so does its shadow, so it reads as centred:
+light from one corner makes a disc look pushed off-centre even when it isn't.
 
-## If Xcode arrives
+On the Mac the tile follows Apple's grid: 824 pixels square, centred on the
+1024 canvas, with continuous corners, a soft shadow below it in the margin,
+and transparent corners. On iOS the image is opaque and edge to edge; the
+system masks it.
 
-An asset catalog needs `actool`, which ships with Xcode rather than Command
-Line Tools — hence `.icns`, which `iconutil` can build here today. With Xcode,
-drop these PNGs into the `AppIcon` catalog slots of matching size instead.
-
-On macOS 26 and later, Icon Composer takes `icon_512x512@2x.png` as a single
-full-bleed layer and applies the mask, shadow and appearance variants itself.
+Every size is drawn at its own pixel size. There are eight grooves at most,
+and they never sit closer than five pixels apart, so they thin out as the icon shrinks, and below 40 pixels
+there are none.
