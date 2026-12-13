@@ -604,6 +604,26 @@ struct RemoteDownloadsTests {
         #expect(kept.cover(id: art) == nil)
     }
 
+    @Test("The covers of a downloaded playlist's songs stay until no song uses them")
+    func songCovers() throws {
+        let (_, kept, root) = folders("keep-song-covers")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let own = String(repeating: "ee", count: 32), album = String(repeating: "ff", count: 32)
+        try kept.save(cover: Data([1]), id: own)
+        try kept.save(cover: Data([2]), id: album)
+        var fromAlbum = song(1)
+        fromAlbum.coverArt = album
+        try kept.save(playlist: RemotePlaylist(id: "pl-mix", name: "Mix", songCount: 1, duration: 0,
+                                               coverArt: own, entry: [fromAlbum]))
+        kept.prune()
+        #expect(kept.cover(id: album) != nil)
+
+        kept.removePlaylist(id: "pl-mix")
+        kept.prune()
+        #expect(kept.cover(id: own) == nil)
+        #expect(kept.cover(id: album) == nil)
+    }
+
     @Test("Pruning removes songs and covers no downloaded album or playlist lists any more")
     func prune() async throws {
         let (cache, kept, root) = folders("keep-prune")
