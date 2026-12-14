@@ -1,10 +1,11 @@
-// Draws Cadence's app icons: a red grooved disc on a dark tile.
+// Draws Cadence's app icons: a dark record with a red C, on a dark tile.
 //
 //     swift Icon/make-icons.swift [ios-assets-dir]
 //
 // Always writes the Mac iconset into Icon/AppIcon.iconset. Given the iOS
 // app's Assets.xcassets (../cadence-ios/CadenceiOS/Assets.xcassets), also
-// writes AppIcon.png and the grey AppIconDev.png there.
+// writes AppIcon.png, the grey AppIconDev.png and the launch screen's
+// LaunchLogo there.
 //
 // Every size is drawn at its own pixel size, not scaled down from 1024, so
 // the grooves can thin out as the icon shrinks instead of turning to moiré.
@@ -219,6 +220,18 @@ func render(pixels n: Int, mac: Bool, palette p: Palette) -> CGImage {
     return ctx.makeImage()!
 }
 
+/// The disc alone on transparency, for the iOS launch screen, which lays it
+/// on the LaunchBackground colour. The margin leaves room for its shadow.
+func renderDisc(pixels n: Int, palette p: Palette) -> CGImage {
+    let ctx = CGContext(data: nil, width: n, height: n, bitsPerComponent: 8, bytesPerRow: 0,
+                        space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+    ctx.interpolationQuality = .high
+    let s = CGFloat(n)
+    drawDisc(ctx, center: CGPoint(x: s / 2, y: s / 2), radius: s * 0.44, pixels: n, palette: p)
+    return ctx.makeImage()!
+}
+
 func write(_ image: CGImage, to url: URL) {
     let dest = CGImageDestinationCreateWithURL(url as CFURL, UTType.png.identifier as CFString, 1, nil)!
     CGImageDestinationAddImage(dest, image, nil)
@@ -249,4 +262,9 @@ if CommandLine.arguments.count > 1 {
           to: assets.appendingPathComponent("AppIcon.appiconset/AppIcon.png"))
     write(opaque(render(pixels: 1024, mac: false, palette: .grey)),
           to: assets.appendingPathComponent("AppIconDev.appiconset/AppIconDev.png"))
+    // The launch screen shows the logo at 120 points.
+    for scale in [2, 3] {
+        write(renderDisc(pixels: 120 * scale, palette: .red),
+              to: assets.appendingPathComponent("LaunchLogo.imageset/LaunchLogo@\(scale)x.png"))
+    }
 }
