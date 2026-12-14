@@ -294,8 +294,9 @@ plutil -lint "$WIDGET/Contents/Info.plist" > /dev/null
 # constant values for the intents; Xcode's metadata processor turns them into
 # Metadata.appintents inside the extension. Needs a full Xcode.
 if PROCESSOR=$(xcrun -f appintentsmetadataprocessor 2>/dev/null); then
-    # The newest is the one this build just wrote (Debug or Release).
-    CONSTS=$(ls -t .build/out/Intermediates.noindex/*/*/CadenceWidget-p.build/Objects-normal/*/CadenceWidget.swiftconstvalues 2>/dev/null | head -1)
+    # The newest is the one this build just wrote: CadenceWidget.swiftconstvalues
+    # in Debug, CadenceWidget-primary.swiftconstvalues in Release (whole module).
+    CONSTS=$(ls -t .build/out/Intermediates.noindex/*/*/CadenceWidget-p.build/Objects-normal/*/CadenceWidget*.swiftconstvalues 2>/dev/null | head -1 || true)
     if [ -n "$CONSTS" ]; then
         LISTS=$(mktemp -d)
         cp "$(dirname "$CONSTS")/CadenceWidget.SwiftFileList" "$LISTS/sources"
