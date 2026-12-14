@@ -10,8 +10,14 @@ swift Icon/make-icons.swift ../cadence-ios/CadenceiOS/Assets.xcassets
 ```
 
 Without the argument it writes only the Mac iconset. With it, it also writes
-`AppIcon.appiconset/AppIcon.png` and the grey `AppIconDev.appiconset/AppIconDev.png`
+`AppIcon.appiconset/AppIcon.png`, the grey `AppIconDev.appiconset/AppIconDev.png`
+and the launch screen's `LaunchLogo.imageset` (the disc alone, on transparency)
 in the iOS app's asset catalog, which then need committing in cadence-ios.
+
+The same record is drawn in code where an image won't do: the Mac's spinning
+`Wordmark` and its `RecordC` shape in `Sources/Cadence/DesignSystem/Components.swift`,
+and in cadence-ios the Lock Screen launcher's `RecordMark` and the
+`cadence.mark` glyph. Change those too if the C changes.
 
 `AppIcon.iconset/` is what the Mac build reads. `Scripts/make-app.sh` runs
 `iconutil` over it and writes `Contents/Resources/AppIcon.icns` into the

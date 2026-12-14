@@ -163,8 +163,9 @@ struct QualityBadge: View {
 
 // MARK: - Wordmark
 
-/// The spinning ring mark. It turns only while audio is playing, which makes it
-/// the quietest playback indicator in the app.
+/// The spinning record mark: the app icon's dark record with its red C.
+/// It turns only while audio is playing, which makes it the quietest
+/// playback indicator in the app; the C's opening shows the rotation.
 struct Wordmark: View {
     var isPlaying: Bool
     @State private var angle: Double = 0
@@ -175,19 +176,18 @@ struct Wordmark: View {
     var body: some View {
         HStack(spacing: 9) {
             ZStack {
+                // The darkened vinyl.
                 Circle()
-                    .strokeBorder(Tokens.Palette.accent, lineWidth: 1.5)
+                    .fill(Tokens.Palette.accent.opacity(0.28))
+                RecordC()
+                    .fill(Tokens.Palette.accent)
+                // The label's dark centre and the spindle.
                 Circle()
-                    .strokeBorder(Tokens.Palette.accent.opacity(0.45), lineWidth: 1)
-                    .padding(3)
-                // The index mark, so the rotation is visible at all.
-                Capsule()
-                    .fill(Tokens.Palette.accent.opacity(0.85))
-                    .frame(width: 1.5, height: 4)
-                    .offset(y: -6.5)
+                    .fill(Color.black.opacity(0.55))
+                    .frame(width: 6.5, height: 6.5)
                 Circle()
                     .fill(Tokens.Palette.accent)
-                    .frame(width: 4, height: 4)
+                    .frame(width: 2, height: 2)
             }
             .frame(width: 18, height: 18)
             .background {
@@ -540,6 +540,28 @@ extension View {
         } else {
             self
         }
+    }
+}
+
+/// The app icon's C: the grooved band of a record, from just outside the
+/// label to the rim, open 60° to the right with square ends. Drawn in the
+/// shape's own square, centred.
+struct RecordC: Shape {
+    var inner: CGFloat = 0.57
+    var outer: CGFloat = 0.96
+    var gapDegrees: Double = 60
+
+    func path(in rect: CGRect) -> Path {
+        let r = min(rect.width, rect.height) / 2
+        let c = CGPoint(x: rect.midX, y: rect.midY)
+        let half = gapDegrees / 2
+        var path = Path()
+        path.addArc(center: c, radius: r * outer, startAngle: .degrees(half),
+                    endAngle: .degrees(360 - half), clockwise: false)
+        path.addArc(center: c, radius: r * inner, startAngle: .degrees(360 - half),
+                    endAngle: .degrees(half), clockwise: true)
+        path.closeSubpath()
+        return path
     }
 }
 
