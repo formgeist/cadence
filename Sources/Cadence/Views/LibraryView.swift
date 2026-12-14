@@ -597,9 +597,11 @@ struct AlbumCard: View, Equatable {
     /// hover Play button's own button still wins its clicks over the tap.
     var body: some View {
         VStack(alignment: .leading, spacing: 11) {
-            ArtworkView(artworkID: album.artworkID,
-                        caption: album.artworkID == nil ? "NO COVER ART" : "COVER ART",
-                        displaySize: 320)
+            VinylSleeve(compact: true, flat: isHoveringArt) {
+                ArtworkView(artworkID: album.artworkID,
+                            caption: album.artworkID == nil ? "NO COVER ART" : "COVER ART",
+                            displaySize: 320)
+            }
                 .aspectRatio(1, contentMode: .fit)
                 // The button is built only while hovered, or on the album
                 // that is playing. An idle, transparent scrim on every card
@@ -1025,9 +1027,11 @@ struct RecentCard: View {
     private var artwork: some View {
         switch item {
         case .album(let album):
-            ArtworkView(artworkID: album.artworkID,
-                        caption: album.artworkID == nil ? "NO COVER ART" : "COVER ART",
-                        displaySize: 320)
+            VinylSleeve(compact: true, flat: isHoveringArt) {
+                ArtworkView(artworkID: album.artworkID,
+                            caption: album.artworkID == nil ? "NO COVER ART" : "COVER ART",
+                            displaySize: 320)
+            }
         case .playlist(let playlist):
             CoverMosaic(artworkIDs: model.coverIDs(forPlaylist: playlist),
                         displaySize: 320)

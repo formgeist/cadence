@@ -60,18 +60,18 @@ HEADSHELL_OFFSET = math.radians(22)
 
 # A picture ledge just above the deck, for the record that is playing.
 SHELF_X = PLINTH_CENTER.x
-SHELF_W, SHELF_D, SHELF_H = 0.44, 0.075, 0.022
-SHELF_TOP = CONSOLE_TOP + 0.29
+SHELF_W, SHELF_D, SHELF_H = 0.44, 0.07, 0.012
+SHELF_TOP = CONSOLE_TOP + 0.11
 SLEEVE = 0.314
 SLEEVE_T = 0.003
 
 # A framed print on the wall above the bin, for the artist's photo: an oak
 # frame, a white mat, and the print in the window of the mat.
-POSTER_X = (BIN_X0 + BIN_X1) / 2 + 0.01
+POSTER_X = (BIN_X0 + BIN_X1) / 2 + 0.08
 POSTER_FRAME_W, POSTER_FRAME_H = 0.30, 0.40
 POSTER_W, POSTER_H = 0.21, 0.28
-POSTER_Z = CONSOLE_TOP + 0.21 + POSTER_FRAME_H / 2
-POSTER_DEPTH = 0.022
+POSTER_Z = CONSOLE_TOP + 0.11 + POSTER_FRAME_H / 2
+POSTER_DEPTH = 0.016
 
 
 def clear():
@@ -408,8 +408,8 @@ def build():
     shelf = box("Shelf", (SHELF_W, SHELF_D, SHELF_H),
                 (SHELF_X, WALL_Y - SHELF_D / 2, SHELF_TOP - SHELF_H / 2), m_walnut, bevel=0.002)
     move_to(shelf, room)
-    lip = box("ShelfLip", (SHELF_W, 0.012, 0.018),
-              (SHELF_X, WALL_Y - SHELF_D + 0.006, SHELF_TOP + 0.009), m_walnut, bevel=0.002)
+    lip = box("ShelfLip", (SHELF_W, 0.01, 0.01),
+              (SHELF_X, WALL_Y - SHELF_D + 0.005, SHELF_TOP + 0.005), m_walnut, bevel=0.002)
     move_to(lip, room)
 
     lean = math.asin(0.04 / SLEEVE)
@@ -422,20 +422,29 @@ def build():
     sleeve.rotation_euler = (-lean, 0, 0)
     move_to(sleeve, placeholders)
 
-    # The framed print. Frame moulding as four bevelled bars, the mat a thin
-    # board just inside them, and the print a plane on the mat.
+    # The framed print. A slim moulding cut from one block, so the corners
+    # show no joins, with the mat a thin board inside it and the print a
+    # plane on the mat.
     m_frame = principled("Frame", (0.025, 0.022, 0.02), 0.4)
     m_mat = principled("Mat", (0.82, 0.80, 0.76), 0.75)
     fy = WALL_Y - POSTER_DEPTH / 2
-    bar = 0.022
+    bar = 0.012
     fw, fh = POSTER_FRAME_W, POSTER_FRAME_H
-    for name, size, loc in (
-        ("FrameTop", (fw, POSTER_DEPTH, bar), (POSTER_X, fy, POSTER_Z + fh / 2 - bar / 2)),
-        ("FrameBottom", (fw, POSTER_DEPTH, bar), (POSTER_X, fy, POSTER_Z - fh / 2 + bar / 2)),
-        ("FrameLeft", (bar, POSTER_DEPTH, fh - 2 * bar), (POSTER_X - fw / 2 + bar / 2, fy, POSTER_Z)),
-        ("FrameRight", (bar, POSTER_DEPTH, fh - 2 * bar), (POSTER_X + fw / 2 - bar / 2, fy, POSTER_Z)),
-    ):
-        move_to(box(name, size, loc, m_frame, bevel=0.003), room)
+    frame = box("Frame", (fw, POSTER_DEPTH, fh), (POSTER_X, fy, POSTER_Z), m_frame)
+    opening = box("FrameOpening", (fw - 2 * bar, POSTER_DEPTH * 3, fh - 2 * bar),
+                  (POSTER_X, fy, POSTER_Z), m_frame)
+    cut = frame.modifiers.new("Opening", "BOOLEAN")
+    cut.operation = "DIFFERENCE"
+    cut.object = opening
+    bpy.context.view_layer.objects.active = frame
+    bpy.ops.object.modifier_apply(modifier=cut.name)
+    bpy.data.objects.remove(opening, do_unlink=True)
+    rounded = frame.modifiers.new("Bevel", "BEVEL")
+    rounded.width = 0.0015
+    rounded.segments = 3
+    rounded.limit_method = "ANGLE"
+    bpy.ops.object.shade_smooth_by_angle()
+    move_to(frame, room)
     mat_y = WALL_Y - POSTER_DEPTH + 0.006
     move_to(box("FrameMat", (fw - 2 * bar, 0.004, fh - 2 * bar), (POSTER_X, mat_y + 0.002, POSTER_Z), m_mat), room)
     bpy.ops.mesh.primitive_plane_add(size=1, location=(POSTER_X, mat_y - 0.0004, POSTER_Z),
@@ -636,8 +645,9 @@ def build():
     camera.name = "Camera"
     target = Vector((0.02, 0.10, 0.84))
     camera.rotation_euler = (target - camera.location).to_track_quat("-Z", "Y").to_euler()
-    camera.data.lens = 32
-    camera.data.shift_y = 0.065
+    camera.data.lens = 40
+    camera.data.shift_x = 0.035
+    camera.data.shift_y = -0.015
     camera.data.dof.use_dof = True
     camera.data.dof.focus_distance = (Vector((PLATTER_CENTER.x, PLATTER_CENTER.y, PLINTH_TOP)) - camera.location).length
     camera.data.dof.aperture_fstop = 2.2

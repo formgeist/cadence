@@ -12,16 +12,14 @@ Renders the room once lit by day and once by night, into <out dir>/day and
 - sleeve-light.png the sleeve alone, white, lit exactly as in the room, on
                    transparency. The app multiplies the cover by it.
 - label-light.png  the same for the record label.
-- arm-NN.png       the moving part of the tonearm at each angle in
-                   `layout.json`, with its shadow, cropped to one shared
-                   rectangle.
 - poster-light.png the framed print on the wall, for the artist's photo.
 - bin-NN.png       each record in the bin, for albums by similar artists.
 - spindle.png      the spindle, which goes back over the label.
 
 and <out dir>/layout.json, the pixel positions both variants share: the
 sleeve's, label's, poster's and bin records' corners, each layer's
-rectangle, the arm crop, and the angles.
+rectangle, the angles, and the rectangle the app draws the live arm in.
+The arm itself is drawn live from what `export_arm.py` writes.
 
 `preview` renders at half size with fewer samples.
 """
@@ -104,18 +102,12 @@ def solve(radius):
 REST = 2.0
 START = round(solve(0.1465), 2)   # lead-in groove
 END = round(solve(0.0610), 2)     # run-out
-CUE_LIFT = 2.2                    # degrees of lift while parked or swinging
+CUE_LIFT = 2.2                    # degrees of lift, as TurntableArmScene.cueLift
 
-transit = [REST + (START - REST) * i / 8 for i in range(8)]
+# Sampled across the record, down and raised, for the rectangle the arm
+# and its shadow can reach.
 play_steps = max(int(round((END - START) / 1.0)), 1)
-playing = [START + (END - START) * i / play_steps for i in range(play_steps + 1)]
-angles = [round(a, 3) for a in transit + playing]
-
-
-def lift_for(angle):
-    if angle >= START - 1e-6:
-        return 0.0
-    return CUE_LIFT
+angles = [round(START + (END - START) * i / play_steps, 3) for i in range(play_steps + 1)]
 
 
 # MARK: - Render helpers
@@ -243,7 +235,9 @@ def render_variant(name):
     reset_visibility()
     for o in arm_parts:
         o.hide_render = True
-    paint(sleeve, (0.8, 0.8, 0.8))
+    # Black card: only the sleeve's front takes the cover, so its edges
+    # show as they are here.
+    paint(sleeve, (0.02, 0.02, 0.022))
     paint(label, (0.03, 0.03, 0.032))
     configure(512, transparent=False)
     write(os.path.join(OUT, "background.jpg"), fmt="JPEG", quality=88)
@@ -302,38 +296,19 @@ def render_variant(name):
     write(os.path.join(OUT, "spindle.png"))
     layout["spindle"] = fit(rect, os.path.join(OUT, "spindle.png"))
 
-    # MARK: - Arm frames
-
-    reset_visibility()
-    paint(label, (0.03, 0.03, 0.032))
-    for o in objects:
-        if o.type != "MESH" or o in arm_parts:
-            continue
-        if o in holdouts:
-            o.is_holdout = True
-        else:
-            o.is_shadow_catcher = True
+    # MARK: - Arm rectangle
 
     union = None
     for a in angles:
-        set_arm(a, lift_for(a))
-        b = bounds(arm_parts, 0)
-        union = b if union is None else [min(union[0], b[0]), min(union[1], b[1]),
-                                         max(union[2], b[2]), max(union[3], b[3])]
+        for lift in (0, CUE_LIFT):
+            set_arm(a, lift)
+            b = bounds(arm_parts, 0)
+            union = b if union is None else [min(union[0], b[0]), min(union[1], b[1]),
+                                             max(union[2], b[2]), max(union[3], b[3])]
+    set_arm(START)
     # Room for the shadow: the night lamp throws it left, the day window right.
     pad = 0.035 * W
-    arm_rect = snap([union[0] - pad, union[1] - pad * 0.4, union[2] + pad, union[3] + pad])
-    layout["arm"] = {"rect": arm_rect, "frames": []}
-
-    configure(256, transparent=True)
-    set_border(arm_rect)
-    for i, a in enumerate(angles):
-        set_arm(a, lift_for(a))
-        name = f"arm-{i:02d}"
-        write(os.path.join(OUT, f"{name}.png"))
-        layout["arm"]["frames"].append({"angle": a, "image": name})
-    layout["arm"]["rect"] = fit(arm_rect, os.path.join(OUT, "arm-00.png"))
-
+    layout["arm"] = {"rect": snap([union[0] - pad, union[1] - pad * 0.4, union[2] + pad, union[3] + pad])}
 
 
 for variant in VARIANTS:
@@ -341,4 +316,4 @@ for variant in VARIANTS:
 
 with open(os.path.join(ROOT, "layout.json"), "w") as f:
     json.dump(layout, f, indent=2)
-print("LAYOUT", json.dumps(layout["angles"]), len(angles), "frames")
+print("LAYOUT", json.dumps(layout["angles"]), len(angles), "arm angles")

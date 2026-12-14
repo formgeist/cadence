@@ -1,6 +1,7 @@
 import SwiftUI
 import CadenceDesign
 import AppKit
+import SceneKit
 import CadenceCore
 
 /// Renders the interface offscreen to PNGs and exits:
@@ -120,6 +121,13 @@ enum Snapshot {
     private static let miniPlayerDefaults: UserDefaults = {
         let defaults = UserDefaults(suiteName: "com.formgeist.cadence.snapshot.mini-player")!
         defaults.set(true, forKey: NowPlayingLayout.usesMiniPlayerKey)
+        return defaults
+    }()
+
+    /// The inverse: panel forced on, whatever the machine's own preference.
+    private static let panelDefaults: UserDefaults = {
+        let defaults = UserDefaults(suiteName: "com.formgeist.cadence.snapshot.panel")!
+        defaults.set(false, forKey: NowPlayingLayout.usesMiniPlayerKey)
         return defaults
     }()
 
@@ -246,6 +254,12 @@ enum Snapshot {
             open(container, album: "Sound of the Slow Hours", year: 2023)
             container.model.show(.library)
             container.model.tab = .albums
+        },
+
+        // The Now Playing panel with its cover dressed as a record sleeve.
+        Shot(name: "10e-now-playing-panel", size: Tokens.Layout.defaultWindow,
+             makeRoot: { _ in AnyView(RootView().defaultAppStorage(panelDefaults)) }) { container in
+            open(container, album: "Sound of the Slow Hours", year: 2023)
         },
 
         // Nothing playing — the state the app actually launches in.
@@ -520,8 +534,9 @@ enum Snapshot {
                 continue
             }
             contentView.cacheDisplay(in: contentView.bounds, to: rep)
+            let captured = drawSceneViews(in: contentView, onto: rep)
 
-            guard let png = rep.representation(using: .png, properties: [:]) else {
+            guard let png = captured.representation(using: .png, properties: [:]) else {
                 FileHandle.standardError.write(Data("  ✗ \(shot.name): encode failed\n".utf8))
                 window.orderOut(nil)
                 continue
@@ -636,7 +651,8 @@ enum Snapshot {
             guard let rep = contentView.bitmapImageRepForCachingDisplay(
                     in: contentView.bounds) else { continue }
             contentView.cacheDisplay(in: contentView.bounds, to: rep)
-            guard let png = rep.representation(using: .png, properties: [:]) else { continue }
+            let captured = drawSceneViews(in: contentView, onto: rep)
+            guard let png = captured.representation(using: .png, properties: [:]) else { continue }
 
             try png.write(to: directory.appendingPathComponent("\(name).png"))
             print("  ✓ \(name).png")
@@ -645,6 +661,47 @@ enum Snapshot {
             window.orderOut(nil)
         }
         return written
+    }
+
+    /// `cacheDisplay` skips Metal content, so each `SCNView` (the
+    /// turntable's tonearm) is rendered on its own and drawn over the
+    /// capture where it sits.
+    private static func drawSceneViews(in root: NSView, onto rep: NSBitmapImageRep) -> NSBitmapImageRep {
+        var views: [SCNView] = []
+        func collect(_ view: NSView) {
+            if let scene = view as? SCNView { views.append(scene) }
+            view.subviews.forEach(collect)
+        }
+        collect(root)
+        // The capture's own format may not take a drawing context, so draw
+        // into a plain RGBA one of the same size.
+        guard !views.isEmpty, let base = rep.cgImage,
+              let context = CGContext(data: nil, width: rep.pixelsWide, height: rep.pixelsHigh,
+                                      bitsPerComponent: 8, bytesPerRow: 0,
+                                      space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+        else { return rep }
+        let pixels = CGRect(x: 0, y: 0, width: rep.pixelsWide, height: rep.pixelsHigh)
+        context.draw(base, in: pixels)
+        // The rep is in pixels, the views in points, and CG's origin is at
+        // the bottom.
+        let scale = CGFloat(rep.pixelsWide) / root.bounds.width
+        for view in views {
+            let frame = view.convert(view.bounds, to: root)
+            let y = root.isFlipped ? root.bounds.height - frame.maxY : frame.minY
+            let target = CGRect(x: frame.minX * scale, y: y * scale,
+                                width: frame.width * scale, height: frame.height * scale)
+            // The view itself hasn't drawn offscreen; render its scene.
+            let renderer = SCNRenderer(device: MTLCreateSystemDefaultDevice(), options: nil)
+            renderer.scene = view.scene
+            renderer.pointOfView = view.pointOfView
+            let image = renderer.snapshot(atTime: 0, with: target.size, antialiasingMode: .multisampling4X)
+            if let cg = image.cgImage(forProposedRect: nil, context: nil, hints: nil) {
+                context.draw(cg, in: target)
+            }
+        }
+        guard let composed = context.makeImage() else { return rep }
+        return NSBitmapImageRep(cgImage: composed)
     }
 
     /// Parses `--snapshot [directory]` out of the process arguments.

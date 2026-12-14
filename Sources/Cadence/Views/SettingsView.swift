@@ -19,6 +19,7 @@ struct SettingsView: View {
     @Environment(PlaybackController.self) private var playback
     @Environment(ScrobbleController.self) private var scrobble
     @Environment(\.openURL) private var openURL
+    @AppStorage(VisualEffects.realisticKey) private var realisticEffects = true
     @Environment(AgentAccessController.self) private var agents: AgentAccessController?
 
     var body: some View {
@@ -66,6 +67,21 @@ struct SettingsView: View {
                                 .toggleStyle(.switch)
                                 .tint(Tokens.Palette.accent)
                                 .accessibilityLabel("Match sample rate")
+                        }
+                    }
+
+                    SettingsSection("Accessibility") {
+                        SettingsRow(
+                            "Realistic visual effects",
+                            caption: "Dress album covers as record sleeves, with gloss, "
+                                + "bevelled edges and shadows. Turn off to show covers "
+                                + "as plain artwork."
+                        ) {
+                            Toggle("", isOn: $realisticEffects)
+                                .labelsHidden()
+                                .toggleStyle(.switch)
+                                .tint(Tokens.Palette.accent)
+                                .accessibilityLabel("Realistic visual effects")
                         }
                     }
 

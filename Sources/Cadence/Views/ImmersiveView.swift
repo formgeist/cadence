@@ -16,7 +16,19 @@ struct ImmersiveView: View {
     /// system rather than the environment: the app forces dark everywhere.
     @State private var systemIsDark = SystemAppearance.isDark
     /// Covers for the turntable's record bin: albums like the one playing.
-    @State private var binArtworkIDs: [Artwork.ID] = []
+    @State private var binRecords: [BinRecord] = []
+    /// How far into the crate the front record is.
+    @State private var binOffset = 0
+
+    private struct BinRecord {
+        var key: Album.Key
+        var artworkID: Artwork.ID
+    }
+
+    /// What the crate shows now: a window of the full stack.
+    private var binArtworkIDs: [Artwork.ID] {
+        binRecords.dropFirst(binOffset).prefix(Self.binSlots).map(\.artworkID)
+    }
 
     private var bloom: (primary: Color, secondary: Color) {
         artworkLoader.bloomColors(for: playback.currentTrack?.artworkID)
@@ -35,6 +47,11 @@ struct ImmersiveView: View {
                 stage
                     .contentShape(Rectangle())
                     .animatedHover($isHovering)
+                    // The turntable fills the window from the layer below, so
+                    // the stage is empty there and must not sit over it,
+                    // swallowing the clicks meant for the lamp, the cover and
+                    // the crate. The scene reports hover itself.
+                    .allowsHitTesting(model.immersiveStyle == .cover)
             }
 
             band
@@ -65,7 +82,9 @@ struct ImmersiveView: View {
             // The turntable is a photograph of a room, so it fills the
             // window edge to edge instead of sitting in the stage.
             if model.immersiveStyle == .turntable {
-                turntableScene.transition(.opacity)
+                turntableScene
+                    .animatedHover($isHovering)
+                    .transition(.opacity)
             }
         }
         .ignoresSafeArea()
@@ -182,8 +201,28 @@ struct ImmersiveView: View {
             binArtworkIDs: binArtworkIDs,
             isNight: isNight,
             isPlaying: playback.isPlaying,
-            progress: playback.progress.fraction,
-            accessibilityLabel: artworkLabel
+            // In steps of 1/400 of the track rather than every 100 ms tick:
+            // the tonearm moves a few hundredths of a degree a tick, and
+            // each change re-lays the whole room.
+            progress: (playback.progress.fraction * 400).rounded() / 400,
+            accessibilityLabel: artworkLabel,
+            // The lamp is the light switch.
+            onToggleLamp: { model.immersiveLighting = isNight ? .day : .night },
+            // The cover on the ledge goes to its album; a record in the crate
+            // goes to that one.
+            onOpenSleeve: {
+                guard let key = track?.albumKey else { return }
+                open(key)
+            },
+            onOpenBin: { slot in
+                let index = binOffset + slot
+                guard binRecords.indices.contains(index) else { return }
+                open(binRecords[index].key)
+            },
+            onScrollBin: { step in
+                let last = max(0, binRecords.count - Self.binSlots)
+                binOffset = min(max(binOffset + step, 0), last)
+            }
         )
         .overlay(alignment: .top) {
             LinearGradient(colors: [.black.opacity(0.5), .clear],
@@ -195,7 +234,8 @@ struct ImmersiveView: View {
             guard let key = track?.albumKey else { return }
             let found = await discovery.similarAlbums(to: key, limit: Self.binSize)
             guard !Task.isCancelled else { return }
-            binArtworkIDs = binCovers(similar: found.map(\.key), playing: key)
+            binOffset = 0
+            binRecords = binCovers(similar: found.map(\.key), playing: key)
         }
         .onReceive(DistributedNotificationCenter.default()
             .publisher(for: SystemAppearance.didChange)
@@ -204,15 +244,26 @@ struct ImmersiveView: View {
         }
     }
 
-    /// Records the bin holds.
-    private static let binSize = 14
+    /// Records the bin shows at once; the rest wait deeper in the crate.
+    private static let binSlots = 14
+
+    /// Records the crate holds in all, scrolled through a window at a time.
+    private static let binSize = 40
+
+    /// Leave full screen and show an album.
+    private func open(_ key: Album.Key) {
+        model.isImmersive = false
+        model.show(.album(key))
+    }
 
     /// Similar albums first, strongest at the front. A library too small or
     /// too new for the similarity index to say much is topped up with other
     /// albums from it, picked the same way each time for the same record so
     /// the bin does not reshuffle while it plays.
-    private func binCovers(similar: [Album.Key], playing: Album.Key) -> [Artwork.ID] {
-        var ids = similar.compactMap { model.album(for: $0)?.artworkID }
+    private func binCovers(similar: [Album.Key], playing: Album.Key) -> [BinRecord] {
+        var ids = similar.compactMap { key in
+            model.album(for: key)?.artworkID.map { BinRecord(key: key, artworkID: $0) }
+        }
         guard ids.count < Self.binSize else { return Array(ids.prefix(Self.binSize)) }
 
         let others = model.albums.filter {
@@ -227,7 +278,7 @@ struct ImmersiveView: View {
             seed = seed &* 6364136223846793005 &+ 1442695040888963407
             let index = Int((seed >> 33) % UInt64(others.count))
             if picked.insert(index).inserted, let id = others[index].artworkID {
-                ids.append(id)
+                ids.append(BinRecord(key: others[index].key, artworkID: id))
             }
         }
         return ids
