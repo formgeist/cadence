@@ -206,6 +206,12 @@ public protocol LibraryStore: Sendable {
     /// Creates the catalog, or replaces the one with the same id.
     func saveCatalog(_ catalog: Catalog) async throws
     func deleteCatalog(_ id: Catalog.ID) async throws
+    /// Catalogs whose albums the store has already worked out, for a store
+    /// that reads another Mac's library: that Mac keeps the rules and has
+    /// data the rules test (labels, its own playlists) that the reader
+    /// lacks. Nil by default, for stores whose `catalogs()` are worked out
+    /// by the caller.
+    func sharedCatalogs() async throws -> [SharedCatalog]?
 
     /// The tracks behind Liked Songs, most recently liked first. Tracks liked
     /// together come back in the order they were handed to `setLiked`. Empty
@@ -223,6 +229,7 @@ extension LibraryStore {
     public func catalogs() async throws -> [Catalog] { [] }
     public func saveCatalog(_ catalog: Catalog) async throws {}
     public func deleteCatalog(_ id: Catalog.ID) async throws {}
+    public func sharedCatalogs() async throws -> [SharedCatalog]? { nil }
     public func setPlaylistImage(_ id: Artwork.ID?, forPlaylist playlistID: Playlist.ID) async throws {}
     public func customArtistImages() async throws -> [String: Artwork.ID] { [:] }
     public func setCustomArtistImage(_ id: Artwork.ID?, forArtist name: String) async throws {}

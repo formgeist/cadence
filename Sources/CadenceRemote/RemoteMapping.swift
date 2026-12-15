@@ -137,6 +137,23 @@ extension Album {
     }
 }
 
+extension SharedCatalog {
+    /// A catalog from `getCadenceCatalog`, with its albums keyed as
+    /// `Album(remote:)` keys them, so they are the listing's albums. Nil for
+    /// an id Cadence doesn't issue.
+    public init?(remote catalog: RemoteCatalog) {
+        guard let id = RemoteIDs.uuid(catalog.id, prefix: "ca-") else { return nil }
+        let changed = catalog.changed.flatMap(RemoteIDs.date) ?? .distantPast
+        self.init(
+            catalog: Catalog(id: id, name: catalog.name, definition: Catalog.Definition(),
+                             createdAt: changed, updatedAt: changed),
+            summary: catalog.summary ?? "",
+            albumKeys: (catalog.album ?? []).map {
+                Album.Key(albumArtist: $0.artist ?? "", title: $0.name, year: $0.year)
+            })
+    }
+}
+
 extension Artist {
     /// The server counts albums, not tracks or formats, so those are left
     /// empty until the artist's albums are loaded.

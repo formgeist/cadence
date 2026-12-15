@@ -20,10 +20,14 @@ import CadenceCore
 /// something only the user can fix. With nothing cached, the network error
 /// is thrown, since that is what the user needs to hear.
 ///
-/// **What is not shared.** Catalogs and custom artist images are kept on
-/// the Mac and are not part of what this store reads, so they come back
-/// empty, as they do from a store that keeps none. Library size is not
-/// shared either and reads as zero.
+/// **Catalogs** come from `sharedCatalogs()`, with the albums the Mac picked
+/// out: the rules are not sent, and test data (labels, the Mac's own
+/// playlists) the listing doesn't carry. `catalogs()` stays empty.
+///
+/// **What is not shared.** Custom artist images are kept on the Mac and are
+/// not part of what this store reads, so they come back empty, as they do
+/// from a store that keeps none. Library size is not shared either and reads
+/// as zero.
 public actor RemoteLibraryStore: LibraryStore {
 
     /// The server's largest page.
@@ -169,6 +173,27 @@ public actor RemoteLibraryStore: LibraryStore {
     }
 
     public func librarySize() async throws -> Int64 { 0 }
+
+    // MARK: - Catalogs
+
+    /// Every catalog with its albums, as the Mac worked them out. The list
+    /// carries no albums, so each catalog is fetched in turn, as playlists
+    /// are. None from a Mac too old to share catalogs.
+    public func sharedCatalogs() async throws -> [SharedCatalog]? {
+        do {
+            return try await Self.fallingBack { source in
+                var shared: [SharedCatalog] = []
+                for summary in try await self.client.catalogs(source: source) {
+                    try Task.checkCancellation()
+                    let full = try await self.client.catalog(id: summary.id, source: source)
+                    if let catalog = SharedCatalog(remote: full) { shared.append(catalog) }
+                }
+                return shared
+            }
+        } catch RemoteError.newerServerNeeded {
+            return []
+        }
+    }
 
     // MARK: - Reading through the cache
 

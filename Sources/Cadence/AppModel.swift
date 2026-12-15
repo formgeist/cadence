@@ -427,6 +427,9 @@ final class AppModel {
     /// sort. Worked out in `load()` and again whenever a catalog is saved.
     private(set) var catalogs: [Catalog] = []
     private var albumsByCatalog: [Catalog.ID: [Album]] = [:]
+    /// Another Mac's catalogs' rules, as the one line that Mac writes. Their
+    /// rules stay there, so they can't be summed up here.
+    private var sharedCatalogSummaries: [Catalog.ID: String] = [:]
     /// What the catalog editor offers as you type or pick a value, per field.
     /// Built from the library at load.
     private var catalogSuggestions: [CatalogRule.Field: [String]] = [:]
@@ -576,6 +579,7 @@ final class AppModel {
             async let customArtistImagesFetch = store.customArtistImages()
             async let folderArtistImagesFetch = store.folderArtistImages()
             async let catalogsFetch = store.catalogs()
+            async let sharedCatalogsFetch = store.sharedCatalogs()
             async let likedFetch = store.likedTrackIDs()
             async let memoriesFetch = memoryStore.memories()
 
@@ -617,7 +621,14 @@ final class AppModel {
                 }
             }
             catalogSuggestions = Catalog.suggestions(albums: albums, artists: artists, genres: genres)
-            setCatalogs(try await catalogsFetch)
+            if canEditLibrary {
+                setCatalogs(try await catalogsFetch)
+            } else if let shared = try? await sharedCatalogsFetch {
+                // Another Mac's catalogs, as it worked them out. Like notes,
+                // they are not the library: ones that can't be read now
+                // leave what was shown.
+                setSharedCatalogs(shared)
+            }
             setLikedTrackIDs(try await likedFetch)
             // Notes are not the library: one that fails to read should not
             // stop the records from showing. Keep what was there instead.
@@ -994,6 +1005,23 @@ final class AppModel {
             actionError = "Could not \(verb) “\(catalog.name)”: " + error.localizedDescription
             return false
         }
+    }
+
+    /// The catalog's rules as one line.
+    func catalogSummary(_ catalog: Catalog) -> String {
+        sharedCatalogSummaries[catalog.id] ?? catalog.definition.summary(in: catalogContext)
+    }
+
+    /// Stores another Mac's catalogs A–Z, with the albums that Mac picked
+    /// out, as this library's albums. A key the listing doesn't have (the
+    /// library changed between the two reads) is left out.
+    private func setSharedCatalogs(_ shared: [SharedCatalog]) {
+        let byID = Dictionary(shared.map { ($0.catalog.id, $0) }) { first, _ in first }
+        catalogs = byID.values.map(\.catalog).sorted {
+            $0.name.localizedStandardCompare($1.name) == .orderedAscending
+        }
+        albumsByCatalog = byID.mapValues { $0.albumKeys.compactMap { albumsByKey[$0] } }
+        sharedCatalogSummaries = byID.mapValues(\.summary)
     }
 
     /// Stores the catalogs A–Z and works out each one's albums.

@@ -95,6 +95,43 @@ struct RemoteLibraryStoreTests {
         }
     }
 
+    @Test("Catalogs come with the albums the Mac picked out, even by rules the listing can't test")
+    func sharedCatalogs() async throws {
+        try await withServer { server in
+            // A label and a playlist: neither is in what the listing carries.
+            try await server.store.upsert([
+                Track(url: server.directory.appendingPathComponent("e1.flac"),
+                      title: "Kulla", artist: "Jan Garbarek", albumTitle: "Dis",
+                      year: 1977, label: "ECM", trackNumber: 1, discNumber: 1,
+                      duration: 400, format: .cd),
+            ])
+            let mac = try await server.store.allTracks()
+            let dis = try #require(mac.first { $0.title == "Kulla" })
+            let other = try #require(mac.first { $0.albumKey != dis.albumKey })
+            let evening = try await server.store.createPlaylist(named: "Evening")
+            try await server.store.addTracks([other.id], to: evening.id)
+            let ecm = Catalog(name: "ECM", definition: .init(rules: [CatalogRule(field: .label, text: "ECM")]))
+            let fromPlaylist = Catalog(name: "Evening's", definition: .init(
+                rules: [CatalogRule(field: .playlist, op: .is, text: evening.id.uuidString)]))
+            try await server.store.saveCatalog(ecm)
+            try await server.store.saveCatalog(fromPlaylist)
+
+            let store = RemoteLibraryStore(client: try await server.pair())
+            let shared = try #require(try await store.sharedCatalogs())
+            #expect(Set(shared.map(\.catalog.id)) == [ecm.id, fromPlaylist.id])
+            let ecmShared = try #require(shared.first { $0.catalog.id == ecm.id })
+            #expect(ecmShared.catalog.name == "ECM")
+            #expect(ecmShared.summary == "Label is ECM")
+            #expect(ecmShared.albumKeys == [dis.albumKey])
+            // The keys are the listing's own albums.
+            let albums = try await store.albums()
+            #expect(albums.contains { $0.key == dis.albumKey })
+            #expect(shared.first { $0.catalog.id == fromPlaylist.id }?.albumKeys == [other.albumKey])
+            // The rules stay on the Mac.
+            #expect(try await store.catalogs().isEmpty)
+        }
+    }
+
     @Test("Folders come in the Mac's order, with their playlists filed in them")
     func folders() async throws {
         try await withServer { server in

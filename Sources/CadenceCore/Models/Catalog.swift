@@ -433,3 +433,19 @@ public struct CatalogRule: Identifiable, Hashable, Sendable, Codable {
         }
     }
 }
+
+/// A catalog as another Mac shares it: its albums already picked out, in the
+/// catalog's own order, and its rules as the one line that Mac shows. The
+/// catalog's `definition` is empty, since the rules stay on that Mac.
+public struct SharedCatalog: Hashable, Sendable {
+    public var catalog: Catalog
+    /// The rules as one line, as the sharing Mac writes them.
+    public var summary: String
+    public var albumKeys: [Album.Key]
+
+    public init(catalog: Catalog, summary: String, albumKeys: [Album.Key]) {
+        self.catalog = catalog
+        self.summary = summary
+        self.albumKeys = albumKeys
+    }
+}
