@@ -24,6 +24,19 @@ extension LocalLibrary {
         public let context: Catalog.Context
         let albums: [Album]
 
+        /// Worked out from a whole library: this device's, or a paired Mac's
+        /// as `RemoteLibraryStore` lists it.
+        public init(albums: [Album], artists: [Artist], playlists: [Playlist], catalogs: [Catalog]) {
+            suggestions = Catalog.suggestions(albums: albums, artists: artists,
+                                              genres: Genre.grouped(from: albums).genres)
+            self.playlists = playlists.sorted {
+                $0.name.localizedStandardCompare($1.name) == .orderedAscending
+            }
+            suggestedName = Catalog.suggestedName(taken: catalogs.map(\.name))
+            context = Catalog.Context(playlists: playlists)
+            self.albums = albums
+        }
+
         public func values(for field: CatalogRule.Field) -> [String] {
             suggestions[field] ?? []
         }
@@ -44,16 +57,8 @@ extension LocalLibrary {
         async let catalogs = store.catalogs()
         let (allAlbums, allArtists, allPlaylists, allCatalogs) =
             try await (albums, artists, playlists, catalogs)
-        let sorted = allPlaylists.sorted {
-            $0.name.localizedStandardCompare($1.name) == .orderedAscending
-        }
-        return CatalogEditorData(
-            suggestions: Catalog.suggestions(albums: allAlbums, artists: allArtists,
-                                             genres: Genre.grouped(from: allAlbums).genres),
-            playlists: sorted,
-            suggestedName: Catalog.suggestedName(taken: allCatalogs.map(\.name)),
-            context: Catalog.Context(playlists: allPlaylists),
-            albums: allAlbums)
+        return CatalogEditorData(albums: allAlbums, artists: allArtists,
+                                 playlists: allPlaylists, catalogs: allCatalogs)
     }
 
     /// The catalog with this id, rules and all.
