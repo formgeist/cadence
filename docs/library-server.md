@@ -816,8 +816,12 @@ at a time, since the list answer has no songs. Each read goes to the network
 first and to the metadata cache when the Mac is offline, unreachable or busy;
 with nothing cached, the network's error is thrown. Only the empty `search3`
 is cached, as it is the library listing. Playlist folders come from
-`getPlaylists`. Catalogs, custom artist images and the library's size are not part of the protocol and read
-as empty. Every write throws `RemoteError.readOnly` without asking the Mac.
+`getPlaylists`. Catalogs come from `getCadenceCatalogs` and then
+`getCadenceCatalog` for each, with the albums the Mac picked out: the rules
+are not sent, and they test data the listing doesn't carry (labels, the Mac's
+own playlist ids), so the client never works them out itself. A Mac too old
+to share catalogs shows none. Custom artist images and the library's size are
+not part of the protocol and read as empty. Every write throws `RemoteError.readOnly` without asking the Mac.
 `RemoteArtworkStore` fetches covers by the id a track already holds and keeps
 each answer on disk under a digest of the id and size.
 

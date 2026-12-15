@@ -15,7 +15,7 @@ struct CatalogsEmptyState: View {
             title: "No catalogs yet",
             message: model.canEditLibrary
                 ? "A catalog gathers albums by rules — a label, a decade, a format.\nIt keeps itself up to date as your library changes."
-                : "Catalogs are kept on the Mac they were made on,\nand are not shared with this one."
+                : "Catalogs made on the Mac you're browsing show here."
         ) {
             if model.canEditLibrary {
                 CapsuleButton(title: "New Catalog", systemImage: "plus", kind: .filled) {
@@ -171,8 +171,10 @@ enum CatalogMenu {
             .action("Add to Queue", PlaylistMenu.Symbol.addToQueue, enabled: hasTracks) {
                 playback.appendToQueue(tracks)
             },
-            .separator,
         ]
+        // Another Mac's catalog can be played, not changed.
+        guard model.canEditLibrary else { return items }
+        items.append(.separator)
         if includeSort {
             let current = model.catalog(id: catalog.id)?.definition.sort ?? catalog.definition.sort
             items.append(.submenu("Sort By", "slider.horizontal.3", items: CatalogSort.allCases.map { sort in
@@ -254,10 +256,12 @@ struct CatalogDetailView: View {
             Text("Albums appear here as soon as your library has some that fit.")
                 .font(Tokens.Typography.caption)
                 .foregroundStyle(Tokens.Palette.textTertiary)
-            CapsuleButton(title: "Edit Rules", systemImage: "pencil") {
-                model.editingCatalog = .edit(catalog)
+            if model.canEditLibrary {
+                CapsuleButton(title: "Edit Rules", systemImage: "pencil") {
+                    model.editingCatalog = .edit(catalog)
+                }
+                .padding(.top, Tokens.Space.xs)
             }
-            .padding(.top, Tokens.Space.xs)
         }
         .frame(maxWidth: .infinity)
         .padding(.top, 60)
@@ -292,7 +296,7 @@ struct CatalogDetailView: View {
                     .fixedSize(horizontal: false, vertical: true)
 
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(catalog.definition.summary(in: model.catalogContext))
+                    Text(model.catalogSummary(catalog))
                         .font(Tokens.Typography.sans(13.5, .semibold))
                         .foregroundStyle(Tokens.Palette.textSecondary)
                         .lineLimit(2)
@@ -315,8 +319,10 @@ struct CatalogDetailView: View {
                     }
                     .help("Shuffle")
                     .disabled(orderedTracks.isEmpty)
-                    CapsuleButton(title: "Edit Rules", systemImage: "pencil") {
-                        model.editingCatalog = .edit(catalog)
+                    if model.canEditLibrary {
+                        CapsuleButton(title: "Edit Rules", systemImage: "pencil") {
+                            model.editingCatalog = .edit(catalog)
+                        }
                     }
                     MenuButton(systemImage: "ellipsis",
                                accessibilityLabel: "More actions for \(catalog.name)") {
