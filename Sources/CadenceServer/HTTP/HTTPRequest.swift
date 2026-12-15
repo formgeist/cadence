@@ -7,9 +7,9 @@ public struct HTTPRequest: Sendable, Equatable {
     public enum Method: String, Sendable {
         case get = "GET"
         case head = "HEAD"
-        /// `LibraryServer` takes it for one route only, pairing, and refuses
-        /// it everywhere else, so no library endpoint can be reached with a
-        /// method that carries a body. `MCPServer`, on its own loopback-only
+        /// `LibraryServer` takes it for two routes only, pairing and
+        /// `applyCadenceEdits`, and refuses it everywhere else, so no read
+        /// endpoint can be reached with a method that carries a body. `MCPServer`, on its own loopback-only
         /// listener, takes nothing else.
         case post = "POST"
     }
@@ -81,6 +81,9 @@ public enum HTTPRequestParser {
         /// The most a `POST` may carry. A pairing request is a six-digit code
         /// and a device name.
         public var bodyBytes = 1024
+        /// A larger allowance for a `POST` to one exact path, as sent: a
+        /// batch of edits is bigger than a pairing request.
+        public var bodyBytesByPath: [String: Int] = [:]
 
         public init() {}
     }
@@ -152,7 +155,9 @@ public enum HTTPRequestParser {
         } else if method == .post {
             return .failure(.lengthRequired)
         }
-        guard bodyLength <= (method == .post ? limits.bodyBytes : 0) else {
+        let rawTarget = cut(target, at: "?").0
+        let allowance = method == .post ? (limits.bodyBytesByPath[rawTarget] ?? limits.bodyBytes) : 0
+        guard bodyLength <= allowance else {
             return .failure(.contentTooLarge)
         }
         let bodyStart = headEnd + 4

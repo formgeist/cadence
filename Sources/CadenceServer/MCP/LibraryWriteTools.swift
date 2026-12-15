@@ -362,12 +362,7 @@ public struct LibraryWriteTools: MCPToolHandler {
     // MARK: Memories
 
     private func saveMemory(_ arguments: MCPArguments) async throws -> MCPToolResult {
-        let raw = try arguments.requiredString("text")
-        // Refused rather than cut: `Memory.cleaned` would trim a long note to
-        // fit, and an agent should hear that instead of finding it shortened.
-        guard raw.count <= Memory.maximumLength, let text = Memory.cleaned(raw) else {
-            throw MCPToolError("A memory is at most \(Memory.maximumLength) characters; this is \(raw.count).")
-        }
+        let text = try Self.memoryText(arguments)
         let memoryID = try arguments.uuid("memoryID")
         let albumID = try arguments.string("albumID")
         let trackID = try arguments.uuid("trackID")
@@ -438,8 +433,21 @@ public struct LibraryWriteTools: MCPToolHandler {
     }
 
     // MARK: - Checks
+    //
+    // Shared with `LibraryEditor`, so an edit from a paired device is held to
+    // exactly the rules an agent's is.
 
-    private static func name(_ arguments: MCPArguments) throws -> String {
+    static func memoryText(_ arguments: MCPArguments) throws -> String {
+        let raw = try arguments.requiredString("text")
+        // Refused rather than cut: `Memory.cleaned` would trim a long note to
+        // fit, and the sender should hear that instead of finding it shortened.
+        guard raw.count <= Memory.maximumLength, let text = Memory.cleaned(raw) else {
+            throw MCPToolError("A memory is at most \(Memory.maximumLength) characters; this is \(raw.count).")
+        }
+        return text
+    }
+
+    static func name(_ arguments: MCPArguments) throws -> String {
         let name = try arguments.requiredString("name")
             .components(separatedBy: .controlCharacters).joined()
         guard !name.isEmpty else { throw MCPToolError("“name” is required.") }
@@ -499,7 +507,7 @@ public struct LibraryWriteTools: MCPToolHandler {
         return folder
     }
 
-    private static func positions(_ arguments: MCPArguments, in playlist: Playlist) throws -> IndexSet {
+    static func positions(_ arguments: MCPArguments, in playlist: Playlist) throws -> IndexSet {
         guard let values = arguments.raw("positions")?.arrayValue, !values.isEmpty else {
             throw MCPToolError("“positions” must be a list of at least one position.")
         }

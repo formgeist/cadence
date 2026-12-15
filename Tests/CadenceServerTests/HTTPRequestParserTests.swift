@@ -140,6 +140,29 @@ struct HTTPRequestParserTests {
         #expect(parsed.body == Data("{\"code\":\"1\"}".utf8))
     }
 
+    @Test("One path may be given a larger body allowance; every other keeps the small one")
+    func bodyAllowanceByPath() {
+        var limits = HTTPRequestParser.Limits()
+        limits.bodyBytesByPath["/rest/applyCadenceEdits"] = 4096
+        let body = String(repeating: "x", count: 3000)
+        let edits = "POST /rest/applyCadenceEdits?apiKey=k HTTP/1.1\r\nContent-Length: 3000\r\n\r\n" + body
+        guard case .request(let parsed) = parse(edits, limits: limits) else {
+            Issue.record("The edits path should take 3000 bytes")
+            return
+        }
+        #expect(parsed.body.count == 3000)
+        #expect(parse("POST /rest/applyCadenceEdits HTTP/1.1\r\nContent-Length: 4097\r\n\r\n", limits: limits)
+                == .failure(.contentTooLarge))
+        // Exactly that path: not another, and not a spelling of it.
+        for path in ["/pair", "/rest/applyCadenceEdits.view", "/rest/applyCadenceEdits/", "/REST/applyCadenceEdits"] {
+            #expect(parse("POST \(path) HTTP/1.1\r\nContent-Length: 3000\r\n\r\n", limits: limits)
+                    == .failure(.contentTooLarge))
+        }
+        // A GET still carries nothing, whatever the path.
+        #expect(parse("GET /rest/applyCadenceEdits HTTP/1.1\r\nContent-Length: 5\r\n\r\n", limits: limits)
+                == .failure(.contentTooLarge))
+    }
+
     @Test("A POST must say how long its body is, and keep it small")
     func postLimits() {
         #expect(parse("POST /pair HTTP/1.1\r\n\r\n") == .failure(.lengthRequired))

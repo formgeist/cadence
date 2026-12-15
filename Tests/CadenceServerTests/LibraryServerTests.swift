@@ -99,7 +99,8 @@ struct LibraryServerTests {
         #expect(body["status"] as? String == "ok")
         let extensions = try #require(body["openSubsonicExtensions"] as? [[String: Any]])
         #expect(extensions.compactMap { $0["name"] as? String }
-                == ["apiKeyAuthentication", "cadenceDownloadTokens", "cadenceCatalogs"])
+                == ["apiKeyAuthentication", "cadenceDownloadTokens", "cadenceCatalogs",
+                    "cadenceMemories", "cadenceEdits"])
         #expect(extensions.allSatisfy { $0["versions"] as? [Int] == [1] })
     }
 

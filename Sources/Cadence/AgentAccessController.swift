@@ -204,18 +204,25 @@ final class AgentAccessController {
 
     private func agentChanged(_ change: LibraryChange) async {
         lastChange = Change(summary: change.summary, date: now())
-        var parts: AppModel.LibraryParts = []
-        if change.parts.contains(.playlists) { parts.insert(.playlists) }
-        if change.parts.contains(.folders) { parts.insert(.folders) }
-        if change.parts.contains(.catalogs) { parts.insert(.catalogs) }
-        if change.parts.contains(.memories) { parts.insert(.memories) }
-        if change.parts.contains(.likes) { parts.insert(.likes) }
-        await model?.applyChange(parts, notice: Self.notice(for: change.summary))
+        await model?.applyChange(AppModel.LibraryParts(change.parts),
+                                 notice: Self.notice(for: change.summary))
     }
 
     /// `Created the playlist “X”` becomes `An agent created the playlist “X”`.
     static func notice(for summary: String) -> String {
         guard let first = summary.first else { return "An agent changed the library" }
         return "An agent " + first.lowercased() + summary.dropFirst()
+    }
+}
+
+extension AppModel.LibraryParts {
+    /// The parts an agent's or a paired device's edit touched.
+    init(_ parts: Set<LibraryChange.Part>) {
+        self = []
+        if parts.contains(.playlists) { insert(.playlists) }
+        if parts.contains(.folders) { insert(.folders) }
+        if parts.contains(.catalogs) { insert(.catalogs) }
+        if parts.contains(.memories) { insert(.memories) }
+        if parts.contains(.likes) { insert(.likes) }
     }
 }

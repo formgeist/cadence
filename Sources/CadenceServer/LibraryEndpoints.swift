@@ -214,6 +214,13 @@ struct LibraryEndpoints: Sendable {
         return CatalogItem(catalog, albums: albums, context: context, includingAlbums: true)
     }
 
+    // MARK: - getCadenceMemories
+
+    /// Every memory, newest first.
+    func memories() async throws -> Memories {
+        Memories(memory: try await library.memories().map(MemoryItem.init))
+    }
+
     // MARK: - search3
 
     func search(_ request: HTTPRequest) async throws -> SearchResult {

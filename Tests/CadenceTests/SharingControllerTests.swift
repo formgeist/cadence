@@ -57,6 +57,11 @@ private actor FakeBackend: SharingBackend {
         if failsToRevoke { throw Refused() }
     }
 
+    func setCanEdit(_ canEdit: Bool, for id: SharedDevice.ID) async throws {
+        guard let index = paired.firstIndex(where: { $0.id == id }) else { return }
+        paired[index].canEdit = canEdit
+    }
+
     func beginPairing() async -> PairingOffer? {
         guard isRunning else { return nil }
         let made = PairingOffer(token: String(repeating: "t0k-", count: 8),
@@ -321,6 +326,21 @@ struct SharingControllerTests {
         #expect(sharing.devices.isEmpty)
         #expect(sharing.lastError == nil)
         #expect(await backend.starts == 0)
+    }
+
+    @Test("A device is allowed to edit, and stopped again, from Preferences")
+    func canEdit() async {
+        let backend = FakeBackend()
+        await backend.setPaired([phone])
+        let sharing = make(backend)
+        await sharing.refreshDevices()
+        #expect(sharing.devices.first?.canEdit == false)
+
+        await sharing.setCanEdit(true, for: phone)
+        #expect(sharing.devices.first?.canEdit == true)
+        await sharing.setCanEdit(false, for: sharing.devices[0])
+        #expect(sharing.devices.first?.canEdit == false)
+        #expect(sharing.lastError == nil)
     }
 
     @Test("A removal that could not be saved is reported, not passed over")

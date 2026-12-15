@@ -40,6 +40,43 @@ struct PairedDeviceStoreTests {
         }
     }
 
+    @Test("A new device may not edit until allowed, and the choice is kept")
+    func canEdit() async throws {
+        try await withStoreFile { url in
+            let store = try PairedDeviceStore(fileURL: url)
+            let (device, _) = try await store.pair(named: "Casper's iPhone")
+            #expect(await store.mayEdit(device.id) == false)
+
+            try await store.setCanEdit(true, for: device.id)
+            #expect(await store.mayEdit(device.id))
+            #expect(await (try PairedDeviceStore(fileURL: url)).mayEdit(device.id))
+
+            try await store.setCanEdit(false, for: device.id)
+            #expect(await store.mayEdit(device.id) == false)
+            #expect(await store.mayEdit(UUID()) == false)
+            await #expect(throws: PairedDeviceStore.StoreError.unknownDevice) {
+                try await store.setCanEdit(true, for: UUID())
+            }
+        }
+    }
+
+    @Test("A file from before edits reads every device as not allowed to edit")
+    func olderFile() async throws {
+        try await withStoreFile { url in
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(),
+                                                    withIntermediateDirectories: true)
+            let id = UUID()
+            try Data("""
+                {"version": 1, "devices": [{"id": "\(id.uuidString)", "name": "Old iPad",
+                 "keyDigest": "\(Data(repeating: 7, count: 32).base64EncodedString())",
+                 "pairedAt": "2026-11-01T10:00:00Z"}]}
+                """.utf8).write(to: url)
+            let store = try PairedDeviceStore(fileURL: url)
+            #expect(await store.all().map(\.name) == ["Old iPad"])
+            #expect(await store.mayEdit(id) == false)
+        }
+    }
+
     @Test("A key is 256 random bits, safe to put in a URL")
     func keyShape() async throws {
         try await withStoreFile { url in

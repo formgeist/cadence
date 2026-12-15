@@ -401,6 +401,37 @@ public enum Migrations {
             try db.execute(sql: "DELETE FROM similarArtistCache")
         }
 
+        // Memories are shared too (`getCadenceMemories`) and can be edited
+        // from a paired device, so a memory edit moves the revision and the
+        // other devices see it.
+        migrator.registerMigration("v21-memory-revision") { db in
+            for event in ["INSERT", "UPDATE", "DELETE"] {
+                try db.execute(sql: """
+                    CREATE TRIGGER memory_\(event.lowercased())_revision
+                    AFTER \(event) ON memory
+                    BEGIN
+                        UPDATE libraryRevision SET value = value + 1 WHERE id = 1;
+                    END
+                    """)
+            }
+        }
+
+        // The edits paired devices have sent, by the id each device gave its
+        // edit, with the answer the device was sent. A device that never
+        // heard the answer sends the edit again, and gets the same answer
+        // back without the edit being made twice. Rows older than 30 days
+        // are pruned as new ones arrive. Not shared, so no revision trigger.
+        migrator.registerMigration("v22-applied-edits") { db in
+            try db.create(table: "appliedEdit") { t in
+                t.column("device", .text).notNull()
+                t.column("id", .text).notNull()
+                t.column("answer", .text).notNull()
+                t.column("appliedAt", .double).notNull()
+                t.primaryKey(["device", "id"])
+            }
+            try db.create(index: "appliedEdit_on_appliedAt", on: "appliedEdit", columns: ["appliedAt"])
+        }
+
         return migrator
     }
 

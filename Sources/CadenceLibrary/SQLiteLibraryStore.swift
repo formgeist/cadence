@@ -136,7 +136,15 @@ public final class SQLiteLibraryStore: LibraryStore, Sendable {
     /// returned rather than left for the caller to find again by name.
     @discardableResult
     public func createPlaylist(named name: String) async throws -> Playlist {
-        let playlist = Playlist(name: name, trackIDs: [], duration: 0, updatedAt: Date())
+        try await createPlaylist(id: UUID(), named: name)
+    }
+
+    /// A new playlist under an id the caller chose: a paired device names a
+    /// playlist it made before the Mac has seen it, so later edits it sends
+    /// can refer to it. An id already in use fails the primary key.
+    @discardableResult
+    public func createPlaylist(id: Playlist.ID, named name: String) async throws -> Playlist {
+        let playlist = Playlist(id: id, name: name, trackIDs: [], duration: 0, updatedAt: Date())
         try await pool.write { db in
             let position = try Int.fetchOne(
                 db, sql: "SELECT IFNULL(MAX(position), -1) + 1 FROM playlist") ?? 0
@@ -248,7 +256,13 @@ public final class SQLiteLibraryStore: LibraryStore, Sendable {
     /// playlist goes at the end of the playlists.
     @discardableResult
     public func createPlaylistFolder(named name: String) async throws -> PlaylistFolder {
-        let folder = PlaylistFolder(name: name)
+        try await createPlaylistFolder(id: UUID(), named: name)
+    }
+
+    /// A new folder under an id the caller chose, as `createPlaylist(id:named:)`.
+    @discardableResult
+    public func createPlaylistFolder(id: PlaylistFolder.ID, named name: String) async throws -> PlaylistFolder {
+        let folder = PlaylistFolder(id: id, name: name)
         try await pool.write { db in
             let position = try Int.fetchOne(
                 db, sql: "SELECT IFNULL(MAX(position), -1) + 1 FROM playlistFolder") ?? 0
@@ -1000,6 +1014,37 @@ extension SQLiteLibraryStore: MemoryStore {
     public func deleteMemory(_ id: Memory.ID) async throws {
         try await pool.write { db in
             try db.execute(sql: "DELETE FROM memory WHERE id = ?", arguments: [id.uuidString])
+        }
+    }
+}
+
+// MARK: - Edits from paired devices
+
+extension SQLiteLibraryStore {
+    /// How long an applied edit's answer is kept for a device that sends
+    /// the same edit again. A device that has not reached the Mac in a
+    /// month has a lot more to worry about than one edit made twice.
+    public static let appliedEditLifetime: TimeInterval = 30 * 24 * 60 * 60
+
+    /// The answer a device was sent for the edit it gave `id`, or nil when
+    /// that edit has not been applied.
+    public func appliedEditAnswer(device: UUID, id: UUID) async throws -> String? {
+        try await pool.read { db in
+            try String.fetchOne(db, sql: """
+                SELECT answer FROM appliedEdit WHERE device = ? AND id = ?
+                """, arguments: [device.uuidString, id.uuidString])
+        }
+    }
+
+    /// Records an edit's answer, and prunes answers older than
+    /// `appliedEditLifetime`.
+    public func recordAppliedEdit(device: UUID, id: UUID, answer: String, at date: Date) async throws {
+        try await pool.write { db in
+            try db.execute(sql: """
+                INSERT OR REPLACE INTO appliedEdit (device, id, answer, appliedAt) VALUES (?, ?, ?, ?)
+                """, arguments: [device.uuidString, id.uuidString, answer, date.timeIntervalSince1970])
+            try db.execute(sql: "DELETE FROM appliedEdit WHERE appliedAt < ?",
+                           arguments: [date.timeIntervalSince1970 - Self.appliedEditLifetime])
         }
     }
 }

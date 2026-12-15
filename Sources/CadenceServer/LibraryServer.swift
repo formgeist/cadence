@@ -7,10 +7,13 @@ import CadenceLibrary
 /// app; tests call `respond(to:)` directly. That split is what lets every
 /// endpoint be tested without opening a port.
 ///
-/// **The library has no write path.** Everything under `/rest/` is reached
-/// with `GET` or `HEAD` only, and no endpoint in the table changes anything.
-/// The one request that does change something is `POST /pair`, which can add
-/// a paired device and nothing else.
+/// **One narrow write path.** Everything under `/rest/` is reached with `GET`
+/// or `HEAD` only, and changes nothing, except `applyCadenceEdits`: `POST`
+/// only, JSON only, and only for a device the user has allowed to edit. It
+/// changes playlists, folders, likes, memories and catalogs, through
+/// `LibraryEditor`, and nothing else; the Subsonic write endpoints are not
+/// routed at all. The other request that changes something is `POST /pair`,
+/// which can add a paired device and nothing else.
 public struct LibraryServer: Sendable {
 
     public struct Configuration: Sendable {
@@ -41,23 +44,38 @@ public struct LibraryServer: Sendable {
     private let pairing: PairingSession?
     private let throttle: FailureThrottle
     private let tokens: DownloadTokens
+    private let editor: LibraryEditor
     let streams: StreamLimiter
 
-    /// The server reads `library` and never writes to it: it calls no method
-    /// of the store that changes anything.
+    /// The server writes `library` only through `LibraryEditor`, for a device
+    /// allowed to edit. `onChange` hears about each batch of edits that
+    /// changed something, with the device that sent it, so the Mac's window
+    /// can re-read what changed.
     public init(configuration: Configuration, authenticator: any Authenticator,
                 library: SQLiteLibraryStore, artwork: DiskArtworkStore? = nil,
-                pairing: PairingSession? = nil) {
+                pairing: PairingSession? = nil,
+                onChange: (@Sendable (LibraryChange, PairedDevice.ID) async -> Void)? = nil) {
         self.configuration = configuration
         self.authenticator = authenticator
         self.pairing = pairing
         endpoints = LibraryEndpoints(library: library, artwork: artwork)
+        editor = LibraryEditor(library: library, now: configuration.now, onChange: onChange)
         throttle = FailureThrottle(
             limit: configuration.failureLimit, window: configuration.failureWindow,
             block: configuration.blockDuration, now: configuration.now)
         streams = StreamLimiter(limit: configuration.streamsPerDevice)
         tokens = DownloadTokens(lifetime: configuration.downloadTokenLifetime)
     }
+
+    /// The listener's limits: the default ones, except that a batch of edits
+    /// may carry more than the 1 KB a pairing request needs.
+    public static var listenerLimits: HTTPListener.Limits {
+        var limits = HTTPListener.Limits()
+        limits.parser.bodyBytesByPath[editsPath] = 256 * 1024
+        return limits
+    }
+
+    static let editsPath = "/rest/applyCadenceEdits"
 
     // MARK: - Routing
 
@@ -81,6 +99,11 @@ public struct LibraryServer: Sendable {
         /// Cadence's own: the Mac's catalogs, worked out on the Mac.
         case getCadenceCatalogs
         case getCadenceCatalog
+        /// Cadence's own: every memory, for a device to show and edit.
+        case getCadenceMemories
+        /// Cadence's own, and the one write: a batch of edits from a device
+        /// allowed to make them. See `LibraryEditor`.
+        case applyCadenceEdits
         /// Cadence's own: a short-lived token for downloading one song in the
         /// background, so the API key stays out of the system's copy of the
         /// request. See `DownloadTokens`.
@@ -100,9 +123,14 @@ public struct LibraryServer: Sendable {
         }
 
         if request.path == "/pair" { return await pair(request) }
-        // Everything else is the library, which is read with `GET` and
-        // `HEAD` and nothing more.
-        guard request.method != .post else { return .empty(.methodNotAllowed) }
+        // Edits are `POST` to their own path, exactly. Everything else is the
+        // library, which is read with `GET` and `HEAD` and nothing more.
+        if request.path == Self.editsPath {
+            guard request.method == .post else { return .empty(.methodNotAllowed) }
+            guard Self.isJSON(request) else { return .empty(.unsupportedMediaType) }
+        } else if request.method == .post {
+            return .empty(.methodNotAllowed)
+        }
 
         // `/rest/<name>`, or `/rest/<name>.view` as older clients spell it.
         // An exact match against the table: the path is never interpreted.
@@ -112,6 +140,8 @@ public struct LibraryServer: Sendable {
         guard let endpoint = Endpoint(rawValue: name) else {
             return failure(.generic, "Unknown endpoint.", status: .notFound)
         }
+        // Reached here only as `/rest/applyCadenceEdits.view`, by `GET`.
+        if endpoint == .applyCadenceEdits, request.method != .post { return .empty(.methodNotAllowed) }
 
         var device: PairedDevice.ID?
         if !endpoint.isPublic {
@@ -136,7 +166,9 @@ public struct LibraryServer: Sendable {
                 return ok("openSubsonicExtensions",
                           [Extension(name: "apiKeyAuthentication", versions: [1]),
                            Extension(name: "cadenceDownloadTokens", versions: [1]),
-                           Extension(name: "cadenceCatalogs", versions: [1])])
+                           Extension(name: "cadenceCatalogs", versions: [1]),
+                           Extension(name: "cadenceMemories", versions: [1]),
+                           Extension(name: "cadenceEdits", versions: [1])])
             case .getMusicFolders:
                 return ok("musicFolders", endpoints.musicFolders())
             case .getArtists:
@@ -163,6 +195,21 @@ public struct LibraryServer: Sendable {
                 return ok("cadenceCatalogs", try await endpoints.catalogs(now: configuration.now()))
             case .getCadenceCatalog:
                 return ok("cadenceCatalog", try await endpoints.catalog(request, now: configuration.now()))
+            case .getCadenceMemories:
+                return ok("cadenceMemories", try await endpoints.memories())
+            case .applyCadenceEdits:
+                guard let device, await authenticator.mayEdit(device) else {
+                    return failure(.notAuthorized, "This Mac doesn't allow edits from this device.")
+                }
+                do {
+                    return ok("cadenceEdits", try await editor.apply(request.body, device: device))
+                } catch let refusal as EndpointFailure {
+                    return failure(refusal.code, refusal.message)
+                } catch {
+                    // The edits answered before the failure are kept, and
+                    // the device sends the rest again later.
+                    return failure(.generic, "The library could not be changed.")
+                }
             case .getDownloadToken:
                 // Only for a song that exists, so a token is never issued for
                 // an id nothing answers to.
@@ -230,9 +277,7 @@ public struct LibraryServer: Sendable {
         // Exactly JSON. A browser cannot send this content type across
         // origins without asking first, which keeps a web page the user
         // happens to have open from making this request for them.
-        let contentType = request.headers["content-type"]?
-            .split(separator: ";").first?.trimmingCharacters(in: .whitespaces).lowercased()
-        guard contentType == "application/json" else { return .empty(.unsupportedMediaType) }
+        guard Self.isJSON(request) else { return .empty(.unsupportedMediaType) }
         guard let body = try? JSONDecoder().decode(PairingRequest.self, from: request.body) else {
             return .empty(.badRequest)
         }
@@ -256,6 +301,12 @@ public struct LibraryServer: Sendable {
             deviceId: paired.device.id.uuidString.lowercased(),
             serverVersion: configuration.serverVersion,
             cadenceProtocolVersion: SubsonicResponse.cadenceProtocolVersion))
+    }
+
+    private static func isJSON(_ request: HTTPRequest) -> Bool {
+        let contentType = request.headers["content-type"]?
+            .split(separator: ";").first?.trimmingCharacters(in: .whitespaces).lowercased()
+        return contentType == "application/json"
     }
 
     private static func json(_ status: HTTPStatus, _ value: some Encodable) -> HTTPResponse {

@@ -83,9 +83,10 @@ serve: $(CREDENTIALS)
 ## Run the real sharing server, TLS and pairing included, with its own identity,
 ## devices and port (4534), and print pairing links for the iPhone app. Debug
 ## builds only. RESET=1 forgets the demo's identity and paired devices first.
-##   make share-demo [LIBRARY=/tmp/scratch.sqlite] [RESET=1]
+##   make share-demo [LIBRARY=/tmp/scratch.sqlite] [RESET=1] [EDITS=1]
+##   EDITS=1 lets every device paired with the demo change the library.
 share-demo: $(CREDENTIALS)
-	./Scripts/run-dev.sh --share-demo $(if $(LIBRARY),--library $(LIBRARY),) $(if $(RESET),--reset,)
+	./Scripts/run-dev.sh --share-demo $(if $(LIBRARY),--library $(LIBRARY),) $(if $(RESET),--reset,) $(if $(EDITS),--allow-edits,)
 
 clean:
 	swift package clean

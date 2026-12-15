@@ -1742,8 +1742,9 @@ final class AppModel {
         static let likes = LibraryParts(rawValue: 1 << 4)
     }
 
-    /// Re-reads what an agent changed through the MCP endpoint, and says so
-    /// in the banner: an edit nobody can see is one nobody can check.
+    /// Re-reads what an agent (through the MCP endpoint) or a paired device
+    /// (through `applyCadenceEdits`) changed, and says so in the banner: an
+    /// edit nobody can see is one nobody can check.
     ///
     /// Unlike the window's own edits it opens nothing. The user is looking
     /// at whatever they chose to; an agent making a playlist must not take

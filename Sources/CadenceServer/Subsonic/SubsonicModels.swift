@@ -27,6 +27,16 @@ package enum WireID {
 
     static func playlistFolder(_ id: PlaylistFolder.ID) -> String { "pf-" + id.uuidString.lowercased() }
 
+    static func playlistFolder(from wire: String) -> PlaylistFolder.ID? {
+        uuid(from: wire, prefix: "pf-")
+    }
+
+    package static func memory(_ id: Memory.ID) -> String { "me-" + id.uuidString.lowercased() }
+
+    package static func memory(from wire: String) -> Memory.ID? {
+        uuid(from: wire, prefix: "me-")
+    }
+
     package static func catalog(_ id: Catalog.ID) -> String { "ca-" + id.uuidString.lowercased() }
 
     package static func catalog(from wire: String) -> Catalog.ID? {
@@ -47,6 +57,21 @@ package enum WireID {
         // and only an id exactly as issued is accepted back.
         guard body == body.lowercased() else { return nil }
         return UUID(uuidString: body)
+    }
+}
+
+/// What a device sends back to say which state of a playlist, catalog or
+/// memory its edit was made against: the row's `updatedAt` in whole
+/// milliseconds, 0 for a playlist older than the record. An edit whose
+/// version is no longer the row's is refused as stale.
+///
+/// Milliseconds rather than the protocol's ISO dates, which keep whole
+/// seconds: two edits in one second would otherwise read as the same
+/// version.
+package enum EditVersion {
+    package static func of(_ date: Date?) -> Int64 {
+        guard let date else { return 0 }
+        return Int64((date.timeIntervalSince1970 * 1000).rounded(.down))
     }
 }
 
@@ -245,6 +270,8 @@ struct PlaylistItem: Encodable, Sendable {
     /// Cadence's own: the sidebar folder the playlist is filed under, left
     /// out at the top level.
     var cadenceFolderId: String?
+    /// Cadence's own: the version an edit to this playlist is made against.
+    var cadenceVersion: Int64
     /// Present on `getPlaylist`, absent in the list.
     var entry: [SongItem]?
 
@@ -259,6 +286,7 @@ struct PlaylistItem: Encodable, Sendable {
         changed = created
         coverArt = playlist.artworkID ?? songs?.compactMap(\.artworkID).first
         cadenceFolderId = playlist.folderID.map(WireID.playlistFolder)
+        cadenceVersion = EditVersion.of(playlist.updatedAt)
         entry = songs?.map { SongItem($0) }
     }
 }
@@ -305,6 +333,11 @@ struct CatalogItem: Encodable, Sendable {
     /// Up to four covers from the catalog's albums, for a tile.
     var coverArt: [String]
     var changed: String
+    /// The version an edit to this catalog is made against.
+    var cadenceVersion: Int64
+    /// The rules themselves, for an editor. Present on `getCadenceCatalog`,
+    /// absent in the list. Clients from before edits ignore it.
+    var cadenceRules: CatalogRulesItem?
     /// Present on `getCadenceCatalog`, absent in the list. In the catalog's
     /// own order.
     var album: [AlbumItem]?
@@ -316,7 +349,78 @@ struct CatalogItem: Encodable, Sendable {
         albumCount = albums.count
         coverArt = Catalog.covers(of: albums)
         changed = Timestamp.string(catalog.updatedAt)
+        cadenceVersion = EditVersion.of(catalog.updatedAt)
+        cadenceRules = includingAlbums ? CatalogRulesItem(catalog.definition) : nil
         album = includingAlbums ? albums.map { AlbumItem($0, includingSongs: false) } : nil
+    }
+}
+
+/// A catalog's rules in the shape `applyCadenceEdits` takes them back: a
+/// playlist rule names its playlist by wire id, `pl-…`, as everything else
+/// on the wire does.
+struct CatalogRulesItem: Encodable, Sendable {
+    struct Rule: Encodable, Sendable {
+        var field: String
+        var op: String
+        var text: String?
+        var number: Int?
+        var upperNumber: Int?
+    }
+
+    var match: String
+    var sort: String
+    var rules: [Rule]
+
+    init(_ definition: Catalog.Definition) {
+        match = definition.match.rawValue
+        sort = definition.sort.rawValue
+        rules = definition.rules.map { rule in
+            var text: String? = rule.text.isEmpty ? nil : rule.text
+            if rule.field == .playlist, let id = rule.playlistID { text = WireID.playlist(id) }
+            return Rule(field: rule.field.rawValue, op: rule.op.rawValue, text: text,
+                        number: rule.number, upperNumber: rule.upperNumber)
+        }
+    }
+}
+
+/// Cadence's own `getCadenceMemories`: every memory, newest first. A memory
+/// is about an album, or a song on one; the song is named by its title and
+/// artist, since a memory outlives the file it was written beside.
+struct Memories: Encodable, Sendable {
+    var memory: [MemoryItem]
+}
+
+struct MemoryItem: Encodable, Sendable {
+    var id: String
+    /// The album's id, the one `getAlbum` takes. It may name an album that
+    /// has left the library: `getAlbum` then answers "not found".
+    var albumId: String
+    var album: String
+    var albumArtist: String
+    var year: Int?
+    /// Set when the memory is about one song on the album.
+    var songTitle: String?
+    var songArtist: String?
+    var text: String
+    var created: String
+    var changed: String
+    var cadenceVersion: Int64
+
+    init(_ memory: Memory) {
+        let key = memory.subject.albumKey
+        id = WireID.memory(memory.id)
+        albumId = key.stableID
+        album = key.title
+        albumArtist = key.albumArtist
+        year = key.year
+        if case .track(let title, let artist, _) = memory.subject {
+            songTitle = title
+            songArtist = artist
+        }
+        text = memory.text
+        created = Timestamp.string(memory.createdAt)
+        changed = Timestamp.string(memory.updatedAt)
+        cadenceVersion = EditVersion.of(memory.updatedAt)
     }
 }
 
