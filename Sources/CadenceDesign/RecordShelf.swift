@@ -838,6 +838,9 @@ public struct RecordShelf<Item: Identifiable, Cover: View>: View {
             }
         }
         .scrollPosition($scrollPosition)
+        .scrollTargetBehavior(RecordSnap(pitch: geometry.pitch, leadingInset: live.leadingInset,
+                                         count: items.count,
+                                         enabled: !scrollLocked && spreading == nil && tourTime == nil))
         .scrollDisabled(scrollLocked)
         .onScrollPhaseChange { _, phase in
             switch phase {
@@ -1337,6 +1340,24 @@ public final class RecordShelfTour: @unchecked Sendable {
     /// Where the pointer arrives after `start`, up to and including `end`.
     func hovers(after start: Double, upTo end: Double) -> [Int?] {
         hovers.filter { $0.time > start && $0.time <= end }.map(\.place)
+    }
+}
+
+/// Lands every scroll that is let go, flick or drag, with a record square
+/// in the middle, rather than part way between two where neither reads as
+/// the one in front. Off while a pinch moves the shelf: its scrolls stop
+/// part way between records on purpose.
+private struct RecordSnap: ScrollTargetBehavior {
+    var pitch: CGFloat
+    var leadingInset: CGFloat
+    var count: Int
+    var enabled: Bool
+
+    func updateTarget(_ target: inout ScrollTarget, context: TargetContext) {
+        guard enabled, pitch > 0, count > 0 else { return }
+        let place = ((target.rect.minX + leadingInset) / pitch).rounded()
+        let clamped = min(max(place, 0), CGFloat(count - 1))
+        target.rect.origin.x = clamped * pitch - leadingInset
     }
 }
 
