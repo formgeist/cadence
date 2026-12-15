@@ -106,6 +106,10 @@ public struct RemotePlaylist: Codable, Sendable, Equatable, Identifiable {
     /// The id of the Mac's sidebar folder the playlist is filed under; nil
     /// at the top level, and from a Mac too old to share folders.
     public var cadenceFolderId: String?
+    /// When the playlist last changed, in whole milliseconds: what an edit
+    /// made against it sends back as `base`. Nil from a Mac too old to
+    /// take edits.
+    public var cadenceVersion: Int64?
     /// Present from `playlist(id:)`, absent in the list. In playlist order.
     public var entry: [RemoteSong]?
 }
@@ -191,9 +195,67 @@ public struct RemoteCatalog: Decodable, Sendable, Equatable, Identifiable {
     public var coverArt: [String]?
     /// ISO 8601. When the catalog's rules last changed.
     public var changed: String?
+    /// The version an edit to the catalog sends back as `base`. Nil from a
+    /// Mac too old to take edits.
+    public var cadenceVersion: Int64?
+    /// The rules themselves, from `catalog(id:)` only. Nil from a Mac too
+    /// old to send them.
+    public var cadenceRules: RemoteCatalogRules?
     /// Present from `catalog(id:)`, absent in the list. In the catalog's own
     /// order.
     public var album: [RemoteAlbum]?
+}
+
+/// A catalog's rules, as `getCadenceCatalog` sends them and `saveCatalog`
+/// takes them. A playlist rule names its playlist by its `pl-` id.
+public struct RemoteCatalogRules: Codable, Sendable, Equatable {
+    public struct Rule: Codable, Sendable, Equatable {
+        public var field: String
+        public var op: String
+        public var text: String?
+        public var number: Int?
+        public var upperNumber: Int?
+
+        public init(field: String, op: String, text: String? = nil, number: Int? = nil,
+                    upperNumber: Int? = nil) {
+            self.field = field
+            self.op = op
+            self.text = text
+            self.number = number
+            self.upperNumber = upperNumber
+        }
+    }
+
+    /// `all` or `any`.
+    public var match: String
+    public var sort: String
+    public var rules: [Rule]
+
+    public init(match: String, sort: String, rules: [Rule]) {
+        self.match = match
+        self.sort = sort
+        self.rules = rules
+    }
+}
+
+/// A note written beside a record on the Mac, from `getCadenceMemories`.
+public struct RemoteMemory: Decodable, Sendable, Equatable, Identifiable {
+    /// `me-…`.
+    public var id: String
+    /// The album's id, as `getAlbum` takes it. The album may have left the
+    /// library.
+    public var albumId: String
+    public var album: String
+    public var albumArtist: String
+    public var year: Int?
+    /// Set when the note is about one song on the album.
+    public var songTitle: String?
+    public var songArtist: String?
+    public var text: String
+    /// ISO 8601.
+    public var created: String
+    public var changed: String
+    public var cadenceVersion: Int64
 }
 
 /// Which albums `albums(_:)` lists, and in what order. The ones the server
@@ -236,6 +298,9 @@ struct Envelope: Decodable {
         var cadenceProtocolVersion: Int?
         /// Only on `ping`, and only from a Mac new enough to send it.
         var cadenceLibraryRevision: Int64?
+        /// Only on `ping`: whether the Mac takes this device's edits. Nil
+        /// from a Mac too old to take any.
+        var cadenceCanEdit: Bool?
         var error: Failure?
     }
     struct Failure: Decodable {
@@ -281,6 +346,7 @@ struct PlaylistsPayload: Decodable {
 }
 struct GenresPayload: Decodable { var genre: [RemoteGenre]? }
 struct CatalogsPayload: Decodable { var catalog: [RemoteCatalog]? }
+struct MemoriesPayload: Decodable { var memory: [RemoteMemory]? }
 
 /// Permission to download one song without the API key, for a few hours.
 public struct RemoteDownloadToken: Decodable, Sendable, Equatable {

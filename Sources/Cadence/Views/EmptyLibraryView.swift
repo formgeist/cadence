@@ -34,7 +34,7 @@ struct EmptyLibraryView: View {
                     .lineSpacing(3)
             }
 
-            if model.canEditLibrary {
+            if model.ownsLibrary {
                 CapsuleButton(title: "Choose Music Folder…",
                               systemImage: "folder", kind: .filled) {
                     guard let folder = importer.chooseFolder() else { return }

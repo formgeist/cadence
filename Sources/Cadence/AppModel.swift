@@ -446,20 +446,31 @@ final class AppModel {
     /// The name of the Mac whose library this is, when it is another Mac's.
     /// Nil for this Mac's own library.
     var pairedMacName: String? {
-        // A paired library has no Memories tab, so a session left there
-        // opens on Home.
+        // A paired library that can't be edited has no Memories tab, so a
+        // session left there opens on Home.
         didSet { if !canEditLibrary, tab == .memories { tab = .home } }
     }
 
-    /// False for another Mac's library, which this app can browse and play
-    /// but not change or add to: no playlist edits, likes, memories, imports
-    /// or removals. The store refuses library writes too; this is what hides
-    /// the controls.
-    var canEditLibrary: Bool { pairedMacName == nil }
+    /// Whether the paired Mac takes this Mac's edits, as it last said. Set
+    /// by the session; meaningless for this Mac's own library.
+    var pairedMacTakesEdits = false {
+        didSet { if !canEditLibrary, tab == .memories { tab = .home } }
+    }
 
-    /// The sidebar's tabs. Memories are left out for another Mac's library:
-    /// a note written here would stay on this Mac, and never be seen beside
-    /// the music on the Mac it belongs to.
+    /// Whether playlists, folders, likes, memories and catalogs can be
+    /// changed: always for this Mac's own library, and for another Mac's
+    /// when that Mac allows this one to edit. Its edits go to it, and wait
+    /// while it is away. The store refuses library writes too; this is what
+    /// hides the controls.
+    var canEditLibrary: Bool { pairedMacName == nil || pairedMacTakesEdits }
+
+    /// Whether the library is this Mac's own: its songs, folders, sizes,
+    /// images and sidebar order. Another Mac's are changed on that Mac.
+    var ownsLibrary: Bool { pairedMacName == nil }
+
+    /// The sidebar's tabs. Memories are left out for another Mac's library
+    /// that this Mac can't edit: the tab is for writing notes as much as for
+    /// reading them.
     var visibleTabs: [Tab] {
         canEditLibrary ? Tab.allCases : Tab.allCases.filter { $0 != .memories }
     }
@@ -621,7 +632,7 @@ final class AppModel {
                 }
             }
             catalogSuggestions = Catalog.suggestions(albums: albums, artists: artists, genres: genres)
-            if canEditLibrary {
+            if ownsLibrary {
                 setCatalogs(try await catalogsFetch)
             } else if let shared = try? await sharedCatalogsFetch {
                 // Another Mac's catalogs, as it worked them out. Like notes,
@@ -917,6 +928,13 @@ final class AppModel {
         return albums.filter { definition.matches($0, now: now, context: context) }
     }
 
+    /// Whether `previewAlbums` can be trusted for `definition`. Another
+    /// Mac's songs come without their labels, so only that Mac can say
+    /// which albums a Label rule picks out.
+    func canPreviewCatalog(_ definition: Catalog.Definition) -> Bool {
+        ownsLibrary || !definition.completeRules.contains { $0.field == .label }
+    }
+
     /// What catalog rules need besides the albums: the playlists.
     var catalogContext: Catalog.Context { Catalog.Context(playlists: playlists) }
 
@@ -984,7 +1002,7 @@ final class AppModel {
     func deleteCatalog(_ catalog: Catalog) async {
         do {
             try await store.deleteCatalog(catalog.id)
-            setCatalogs(try await store.catalogs())
+            try await reloadCatalogs()
         } catch {
             actionError = "Could not delete “\(catalog.name)”: " + error.localizedDescription
             return
@@ -999,7 +1017,7 @@ final class AppModel {
     private func writeCatalog(_ catalog: Catalog, failing verb: String) async -> Bool {
         do {
             try await store.saveCatalog(catalog)
-            setCatalogs(try await store.catalogs())
+            try await reloadCatalogs()
             return true
         } catch {
             actionError = "Could not \(verb) “\(catalog.name)”: " + error.localizedDescription
@@ -1015,6 +1033,16 @@ final class AppModel {
     /// Stores another Mac's catalogs A–Z, with the albums that Mac picked
     /// out, as this library's albums. A key the listing doesn't have (the
     /// library changed between the two reads) is left out.
+    /// Reads the catalogs again: this Mac's own, or another Mac's as it
+    /// worked them out.
+    private func reloadCatalogs() async throws {
+        if ownsLibrary {
+            setCatalogs(try await store.catalogs())
+        } else {
+            setSharedCatalogs(try await store.sharedCatalogs() ?? [])
+        }
+    }
+
     private func setSharedCatalogs(_ shared: [SharedCatalog]) {
         let byID = Dictionary(shared.map { ($0.catalog.id, $0) }) { first, _ in first }
         catalogs = byID.values.map(\.catalog).sorted {
@@ -1634,10 +1662,12 @@ final class AppModel {
         order.insert(playlistID, at: placement == .before ? index : index + 1)
         let folderID = sibling.folderID
         let changesFolder = moving.folderID != folderID
-        guard changesFolder || order != current else { return }
+        // Another Mac keeps its own sidebar order: a playlist can be filed
+        // in another folder there, not put in another place in one.
+        guard changesFolder || (order != current && ownsLibrary) else { return }
         await edit(moving, failing: "move") {
             if changesFolder { try await store.movePlaylist(playlistID, toFolder: folderID) }
-            try await store.setPlaylistOrder(order)
+            if ownsLibrary { try await store.setPlaylistOrder(order) }
         }
     }
 
@@ -1680,14 +1710,16 @@ final class AppModel {
 
     /// Whether `target` takes `drop` at all. Tracks have no home in a folder
     /// or at the top level, and a playlist dropped on itself goes nowhere.
-    /// Another Mac's sidebar takes nothing: its folders are shown, not kept
-    /// here.
+    /// Another Mac's sidebar takes nothing unless that Mac takes this one's
+    /// edits, and even then keeps its own order: a playlist can be filed in
+    /// another folder, not moved within one.
     func accepts(_ drop: SidebarDrop, on target: SidebarDropTarget) -> Bool {
         guard canEditLibrary else { return false }
         return switch (drop, target) {
         case (.tracks(let ids), .playlist): !ids.isEmpty
         case (.tracks, _): false
-        case (.playlist(let id), .playlist(let sibling, _)): id != sibling.id
+        case (.playlist(let id), .playlist(let sibling, _)):
+            id != sibling.id && (ownsLibrary || playlist(id: id)?.folderID != sibling.folderID)
         case (.playlist, .folder), (.playlist, .topLevel): true
         }
     }
@@ -1754,7 +1786,7 @@ final class AppModel {
         do {
             if parts.contains(.playlists) { playlists = try await store.playlists() }
             if parts.contains(.folders) { playlistFolders = try await store.playlistFolders() }
-            if parts.contains(.catalogs) { setCatalogs(try await store.catalogs()) }
+            if parts.contains(.catalogs) { try await reloadCatalogs() }
             if parts.contains(.memories) { setMemories(try await memoryStore.memories()) }
             if parts.contains(.likes) { setLikedTrackIDs(try await store.likedTrackIDs()) }
         } catch {
@@ -1872,7 +1904,7 @@ final class AppModel {
         let tracks = NumberFormatter.localizedString(
             from: NSNumber(value: trackCount), number: .decimal)
         // Another Mac's library does not say how much disk it takes.
-        guard canEditLibrary else { return "\(tracks) tracks" }
+        guard ownsLibrary else { return "\(tracks) tracks" }
         return "\(tracks) tracks · \(DurationFormat.bytes(librarySize))"
     }
 

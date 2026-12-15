@@ -145,12 +145,64 @@ extension SharedCatalog {
         guard let id = RemoteIDs.uuid(catalog.id, prefix: "ca-") else { return nil }
         let changed = catalog.changed.flatMap(RemoteIDs.date) ?? .distantPast
         self.init(
-            catalog: Catalog(id: id, name: catalog.name, definition: Catalog.Definition(),
+            catalog: Catalog(id: id, name: catalog.name,
+                             definition: catalog.cadenceRules.map(Catalog.Definition.init(remote:))
+                                 ?? Catalog.Definition(),
                              createdAt: changed, updatedAt: changed),
             summary: catalog.summary ?? "",
             albumKeys: (catalog.album ?? []).map {
                 Album.Key(albumArtist: $0.artist ?? "", title: $0.name, year: $0.year)
             })
+    }
+}
+
+extension Catalog.Definition {
+    /// The rules as the Mac sent them. A rule this app doesn't know, from a
+    /// newer Mac, is left out; a playlist rule's `pl-` id becomes the
+    /// playlist's id, as the app keeps it.
+    public init(remote rules: RemoteCatalogRules) {
+        self.init(
+            match: Catalog.Match(rawValue: rules.match) ?? .all,
+            rules: rules.rules.compactMap { rule in
+                guard let field = CatalogRule.Field(rawValue: rule.field),
+                      let op = CatalogRule.Operator(rawValue: rule.op) else { return nil }
+                var text = rule.text ?? ""
+                if field == .playlist { text = RemoteIDs.uuid(text, prefix: "pl-")?.uuidString ?? "" }
+                return CatalogRule(field: field, op: op, text: text,
+                                   number: rule.number, upperNumber: rule.upperNumber)
+            },
+            sort: CatalogSort(rawValue: rules.sort) ?? .artist)
+    }
+}
+
+extension RemoteCatalogRules {
+    /// The rules as `saveCatalog` takes them.
+    public init(_ definition: Catalog.Definition) {
+        self.init(
+            match: definition.match.rawValue, sort: definition.sort.rawValue,
+            rules: definition.rules.map { rule in
+                var text: String? = rule.text.isEmpty ? nil : rule.text
+                if rule.field == .playlist { text = rule.playlistID.map(RemoteIDs.playlist) }
+                return Rule(field: rule.field.rawValue, op: rule.op.rawValue, text: text,
+                            number: rule.number, upperNumber: rule.upperNumber)
+            })
+    }
+}
+
+extension Memory {
+    /// A memory from `getCadenceMemories`. Nil for an id Cadence doesn't
+    /// issue.
+    public init?(remote memory: RemoteMemory) {
+        guard let id = RemoteIDs.uuid(memory.id, prefix: "me-") else { return nil }
+        let album = Album.Key(albumArtist: memory.albumArtist, title: memory.album, year: memory.year)
+        let subject: Memory.Subject = if let title = memory.songTitle {
+            .track(title: title, artist: memory.songArtist ?? "", album: album)
+        } else {
+            .album(album)
+        }
+        let created = RemoteIDs.date(memory.created) ?? .distantPast
+        self.init(id: id, subject: subject, text: memory.text, createdAt: created,
+                  updatedAt: RemoteIDs.date(memory.changed) ?? created)
     }
 }
 
@@ -187,9 +239,17 @@ extension PlaylistFolder {
     }
 }
 
-enum RemoteIDs {
+/// Wire ids, as the server writes them: a prefix for the kind of thing, then
+/// the Mac's UUID in lowercase.
+public enum RemoteIDs {
+    public static func track(_ id: UUID) -> String { "tr-" + id.uuidString.lowercased() }
+    public static func playlist(_ id: UUID) -> String { "pl-" + id.uuidString.lowercased() }
+    public static func playlistFolder(_ id: UUID) -> String { "pf-" + id.uuidString.lowercased() }
+    public static func catalog(_ id: UUID) -> String { "ca-" + id.uuidString.lowercased() }
+    public static func memory(_ id: UUID) -> String { "me-" + id.uuidString.lowercased() }
+
     /// The UUID in an id such as `tr-0b1c…`, or nil.
-    static func uuid(_ id: String, prefix: String) -> UUID? {
+    public static func uuid(_ id: String, prefix: String) -> UUID? {
         guard id.hasPrefix(prefix) else { return nil }
         return UUID(uuidString: String(id.dropFirst(prefix.count)))
     }

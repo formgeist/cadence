@@ -172,7 +172,8 @@ enum CatalogMenu {
                 playback.appendToQueue(tracks)
             },
         ]
-        // Another Mac's catalog can be played, not changed.
+        // A catalog on a Mac that doesn't take edits can be played, not
+        // changed.
         guard model.canEditLibrary else { return items }
         items.append(.separator)
         if includeSort {

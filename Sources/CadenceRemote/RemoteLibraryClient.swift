@@ -9,7 +9,8 @@ import Foundation
 /// same way through a different `RemoteTransport`. Every failure is a `RemoteError`, except
 /// cancellation, which is a `CancellationError`.
 ///
-/// Nothing is read-write: the library API has no write path.
+/// Changes go to the Mac in batches through `applyEdits(_:)`, and only from
+/// a device the Mac allows to edit; `status()` says whether it does.
 public final class RemoteLibraryClient: Sendable {
 
     /// The version of Cadence's protocol this client speaks. A server that
@@ -83,7 +84,26 @@ public final class RemoteLibraryClient: Sendable {
     /// Compare it with the last one seen: a different value means the library
     /// should be read again. Nil from a Mac too old to report it.
     public func libraryRevision() async throws -> Int64? {
-        try await envelope("ping", []).cadenceLibraryRevision
+        try await status().revision
+    }
+
+    /// What one `ping` says about the library and this device.
+    public struct LibraryStatus: Sendable, Equatable {
+        /// See `libraryRevision()`.
+        public var revision: Int64?
+        /// Whether the Mac takes this device's edits. False from a Mac too
+        /// old to take any.
+        public var canEdit: Bool
+
+        public init(revision: Int64?, canEdit: Bool) {
+            self.revision = revision
+            self.canEdit = canEdit
+        }
+    }
+
+    public func status() async throws -> LibraryStatus {
+        let body = try await envelope("ping", [])
+        return LibraryStatus(revision: body.cadenceLibraryRevision, canEdit: body.cadenceCanEdit ?? false)
     }
 
     // MARK: - Browsing
@@ -187,6 +207,41 @@ public final class RemoteLibraryClient: Sendable {
                               source: source)
         }
     }
+
+    /// Every memory on the Mac, newest first. Throws `.newerServerNeeded`
+    /// from a Mac too old to share memories.
+    public func memories(source: RemoteReadSource = .network) async throws -> [RemoteMemory] {
+        try await Self.needingNewerServer {
+            try await payload("getCadenceMemories", "cadenceMemories", [], as: MemoriesPayload.self,
+                              source: source).memory ?? []
+        }
+    }
+
+    // MARK: - Edits
+
+    /// Sends edits to the Mac, at most 100, and returns its answer to each,
+    /// in order. Throws `.editsNotAllowed` when the Mac doesn't take this
+    /// device's edits, `.newerServerNeeded` from a Mac too old to take any,
+    /// and the usual errors when the Mac can't be asked. An edit the Mac
+    /// answered is kept there under its id, so sending it again after a
+    /// failure changes nothing twice.
+    public func applyEdits(_ edits: [RemoteEdit]) async throws -> [RemoteEditAnswer] {
+        var request = try request("applyCadenceEdits", [])
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try JSONEncoder().encode(EditBatch(edits: edits))
+        do {
+            let (data, response) = try await session.data(for: request)
+            _ = try Self.checked(response, data)
+            return try Self.decode(EditAnswersPayload.self, "cadenceEdits", data).edit ?? []
+        } catch RemoteError.server(code: 50, _) {
+            throw RemoteError.editsNotAllowed
+        } catch {
+            throw Self.olderServerMapped(error)
+        }
+    }
+
+    private struct EditBatch: Encodable { var edits: [RemoteEdit] }
 
     /// A Mac from before genres and catalogs were shared answers "Unknown
     /// endpoint", which is the protocol's generic error and says nothing

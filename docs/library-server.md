@@ -1,7 +1,8 @@
 # Library server
 
-The `CadenceServer` target is a read-only HTTP server that lets a paired
-Cadence client browse and stream this Mac's library. It speaks the
+The `CadenceServer` target is an HTTP server that lets a paired Cadence
+client browse and stream this Mac's library, and, when the user allows it,
+change its playlists, likes, memories and catalogs. It speaks the
 [OpenSubsonic](https://opensubsonic.netlify.app) API. This note records the
 decisions behind it; the code comments carry the detail.
 
@@ -491,7 +492,9 @@ so: a device removed only in memory would be back after a restart.
 **Can Edit**, a switch on each device's row, lets that device change
 playlists, likes, memories and catalogs. It is off for every device until
 turned on, including devices paired before it existed (their records have no
-`canEdit` and read as off). Turning it off stops the device's next edit.
+`canEdit` and read as off). Turning it off stops the device's next edit. A device learns
+whether it may edit from `ping`, which answers `cadenceCanEdit` for the key
+that asked, so it shows edit controls only when they will work.
 An edit a device makes shows in the window as an agent's does: the changed
 part is read again, and the banner names the device ("Vera's iPhone created
 the playlist “Late night”"). A batch of several edits is one notice.
@@ -697,6 +700,10 @@ written, the answer is error 0, "The library could not be changed."; the
 edits answered before it are kept, and a device sending the batch again gets
 their answers back.
 
+**Whether to offer edits.** `ping` answers `cadenceCanEdit`, true when the
+device asking may edit. A client offers edit controls only when it is true; a
+Mac too old to send it reads as false.
+
 **Older Macs** answer "Unknown endpoint." and don't list `cadenceEdits`, so a
 client knows not to send edits to them.
 
@@ -833,9 +840,10 @@ phone.
 | Type | Does |
 |---|---|
 | `RemotePairing.pair` | Trades a scanned `PairingPayload` for `RemoteCredentials` |
-| `RemoteLibraryClient` | One method per endpoint: browse, search, playlists, likes, `download`, `coverArt` |
+| `RemoteLibraryClient` | One method per endpoint: browse, search, playlists, likes, catalogs, memories, `download`, `coverArt`, `applyEdits` |
 | `RemoteError` | Every failure, in terms the app can act on |
-| `RemoteLibraryStore` | Another Mac's library as a `LibraryStore`, for the Mac app as a client |
+| `RemoteLibraryStore` | Another Mac's library as a `LibraryStore` and `MemoryStore`, for the Mac app as a client |
+| `RemoteEditQueue` | Edits made on the device, kept on disk until the Mac answers them |
 | `RemoteArtworkStore` | That library's covers as an `ArtworkStore`, kept on disk |
 
 **The pin is checked on every request, by that request.** Each request passes
@@ -930,15 +938,58 @@ is cached, as it is the library listing. Playlist folders come from
 `getPlaylists`. Catalogs come from `getCadenceCatalogs` and then
 `getCadenceCatalog` for each, with the albums the Mac picked out: the rules
 are not sent, and they test data the listing doesn't carry (labels, the Mac's
-own playlist ids), so the client never works them out itself. A Mac too old
-to share catalogs shows none. Custom artist images and the library's size are
-not part of the protocol and read as empty. Every write throws `RemoteError.readOnly` without asking the Mac.
+own playlist ids), so the client never works them out itself; the rules come
+too, for editing. A Mac too old to share catalogs shows none. Memories come
+from `getCadenceMemories`. Custom artist images and the library's size are
+not part of the protocol and read as empty. Writes are edits, below; with no
+queue, or before the Mac has said it takes them, every write throws
+`RemoteError.readOnly` without asking the Mac.
 `RemoteArtworkStore` fetches covers by the id a track already holds and keeps
 each answer on disk under a digest of the id and size.
 
-**Editing the library on a phone.** The client does not yet send edits to a
-paired Mac: every write to a paired library throws `RemoteError.readOnly`,
-whatever the Mac allows. A library on the phone
+**Edits from the client.** `RemoteLibraryStore`'s writes turn into
+`RemoteEdit`s and go into a `RemoteEditQueue`, and return at once. The queue
+is a JSON file, written whole and atomically on every change, so edits made
+while the Mac is asleep or out of reach survive a relaunch.
+`sendPendingEdits()` sends them in batches of up to 100 whenever something
+is queued, the Mac answers again, or `ping` says edits are taken. An edit
+leaves the queue only on an answer: applied, or refused as `stale`,
+`notFound` or `invalid`. A network failure keeps it, and since the Mac keeps
+each answer under the edit's id, an edit whose answer was lost is sent again
+and changes nothing twice. A batch refused whole (error 10) is dropped, so it
+can't block the edits behind it forever. Error 50 is `.editsNotAllowed`: the
+edits wait, and the store stops taking new ones until `ping` says otherwise.
+
+*Versions.* An edit made against a version (a rename, a delete, songs removed
+or moved, new rules or text) carries the version the store last read as
+`base`. New things are given an id on the device; their version is
+`unknownVersion` until the Mac answers. When the Mac applies an edit and
+answers with the item's new version, the queue moves the edits after it on
+the same item, made against the same version, on to the new one. So several
+edits to one playlist can wait together without the second being refused as
+stale because of the first. A batch stops before an edit that checks a
+version on an item an earlier edit in that batch changes, so it is sent once
+the answer says what the version has become.
+
+*What shows meanwhile.* Reads lay the waiting edits over what the Mac sent
+(`RemoteEditOverlay`), so a change shows at once and still shows while the
+Mac is away. Renames, deletes, likes, filing and creating come out the same
+however often they are laid on, so they always are. Adding, removing and
+moving songs are laid on only while the playlist is still at the version the
+edit was made against: once the Mac has applied one, the version has moved,
+and laying it on again would add the songs twice. The waiting edits are read
+before the Mac is asked, so an edit sent while an answer is on its way is in
+one or both, never neither. A new catalog shows its name and rules at once
+and its albums once the Mac has worked them out.
+
+*Refusals* leave the queue: the app reads the library again, which shows the
+Mac's version, and says that a change couldn't be made and why. No merging.
+
+Not editable from a client: playlist and artist images, the songs
+themselves, and the Mac's sidebar order. A playlist can be filed in another
+folder there, not moved within one.
+
+**Editing a library on the phone.** A library on the phone
 itself (`LocalLibrary`, in CadenceLocal) is read through the same client
 and an in-process server, but its playlists and likes are edited around
 the protocol, straight in its own store, by `LocalLibrary`'s editing
@@ -981,7 +1032,9 @@ cannot reopen itself and says so.
 loader and Now Playing, and `RemoteTrackSource` under `SFBPlayerEngine`.
 Listening history and Deezer's similar-artist answers are kept on this Mac, in
 `Application Support/Cadence/Remote/<fingerprint>/history.sqlite`, since the
-paired library cannot hold them. Metadata, covers and downloaded tracks are in
+paired library cannot hold them. Edits waiting for the Mac are beside them in
+`edits.json`: Application Support rather than Caches, since they are the
+user's work. Metadata, covers and downloaded tracks are in
 `Caches/Cadence/Remote/<fingerprint>/`. Forgetting the Mac removes both.
 
 **Settings kept apart.** `PerLibrarySettingsStore` files the queue, recents,
@@ -989,15 +1042,27 @@ the selected tab, collapsed folders and the sharing switch under their own
 keys for the paired library, so switching back finds this Mac's queue where
 it was. Volume, scrobbling and sort orders are shared.
 
-**Read-only.** `AppModel.canEditLibrary` is false for a paired library, and
-hides what would change or add to it: new playlists and folders, playlist
-and track edits, likes, Remove from Library, catalogs, artist and playlist
-images, imports and folders. Liked tracks keep their heart. Memories are
-hidden too, Memories tab and all: a note written here would stay on this Mac
-and never appear beside the music on the Mac it is about. The store refuses every
-write as well, and a refusal reaches the banner as `RemoteError.readOnly`'s
-sentence. The Sharing section is hidden: this Mac shares only its own
-library.
+**Editing, when the other Mac allows it.** `AppModel.canEditLibrary` is
+true for a paired library once its `ping` says `cadenceCanEdit`
+(`pairedMacTakesEdits`), and then playlists and folders, likes, memories and
+catalogs can be changed here, through the edit queue above. The answer is
+kept between launches, so a Mac that is away at launch can still be edited
+here and the edits wait for it. Until then it is
+false, and hides what would change them; liked tracks keep their heart, and
+the Memories tab is hidden. `AppModel.ownsLibrary` is false for any paired
+library, and hides what only the other Mac can change: Remove from Library,
+artist and playlist images, imports and folders, the library's size and the
+sidebar order. The store refuses those writes as well, and a refusal reaches
+the banner as `RemoteError.readOnly`'s sentence. The Sharing and Agents
+sections are hidden: this Mac shares only its own library.
+
+Preferences › Library says whether the other Mac takes this one's edits and,
+while any wait, how many, with Discard. A change the Mac refused reaches the
+banner ("A change couldn't be made on Studio Mac: what was changed had
+changed there first."), and the library is read again. A new catalog's
+albums are read as soon as the Mac has taken it. The catalog editor's live
+count is left out for a Label rule: the listing has no labels, so only the
+other Mac can say which albums one picks out.
 
 **Connection.** `RemoteConnection` runs for the session, and the title bar
 shows Remote, Offline, Away or Check beside the gear, with the full sentence
@@ -1041,6 +1106,12 @@ reported as changed.
 - **Socket**: a loopback listener driven by `URLSession`, and by raw streams
   for the cases `URLSession` cannot produce (silence, garbage).
 
+- **Edits from a client**: `RemoteEditTests` runs `RemoteLibraryStore` against
+  a live server and a real store: every kind, refusal when the Mac turned
+  edits off, a stale edit, several edits to one playlist queued together,
+  edits made with the Mac away that survive a relaunch and go once it is
+  back, an edit applied once although sent twice, and the queue's file read
+  back edit for edit.
 - **Client**: `CadenceRemoteTests` starts a real server on the loopback
   interface over TLS, pairs with it from a pairing code, browses, and
   downloads a song's bytes. It checks that a wrong fingerprint is refused

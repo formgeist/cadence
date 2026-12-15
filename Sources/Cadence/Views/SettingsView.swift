@@ -35,7 +35,7 @@ struct SettingsView: View {
                             LibrarySourceSettings()
                             // Folders belong to this Mac's library; the
                             // paired Mac's are chosen on the paired Mac.
-                            if model.canEditLibrary {
+                            if model.ownsLibrary {
                                 LibrarySettings()
                             }
                         }
@@ -78,7 +78,7 @@ struct SettingsView: View {
                     }
 
                     // Only this Mac's own library can be shared from here.
-                    if model.canEditLibrary {
+                    if model.ownsLibrary {
                         SettingsSection("Sharing") {
                             SharingSettings()
                         }
@@ -86,7 +86,7 @@ struct SettingsView: View {
 
                     // Agents write to this Mac's own library only; with a
                     // paired Mac's library showing there is no controller.
-                    if model.canEditLibrary, agents != nil {
+                    if model.ownsLibrary, agents != nil {
                         SettingsSection("Agents") {
                             AgentAccessSettings()
                         }

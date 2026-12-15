@@ -32,6 +32,7 @@ struct LibrarySourceSettings: View {
                 showingRow
                 if let session = library.session {
                     ConnectionLine(session: session)
+                    PendingEditsRow(session: session)
                 }
                 if let name = library.pairedMacName {
                     pairedRow(name)
@@ -60,8 +61,12 @@ struct LibrarySourceSettings: View {
             if library.isShowingPairedMac, let name = library.pairedMacName {
                 SettingsRow(
                     "Showing \(name)'s library",
-                    caption: "Over the network. You can browse and play it here but not change it: "
-                        + "playlists and likes are edited on \(name)."
+                    caption: library.session?.takesEdits == true
+                        ? "Over the network. Changes to playlists, likes, memories and catalogs go to "
+                            + "\(name), and wait while it is away."
+                        : "Over the network. You can browse and play it here. To change its playlists, "
+                            + "likes, memories and catalogs from here, turn on Can Edit for this Mac in "
+                            + "Cadence's Preferences › Sharing on \(name)."
                 ) {
                     CapsuleButton(title: "Use This Mac's Library") { library.use(.thisMac) }
                 }
@@ -299,5 +304,41 @@ enum RemoteConnectionText {
     static func isConnected(_ state: RemoteConnection.State) -> Bool {
         if case .connected = state { return true }
         return false
+    }
+}
+
+/// How many changes made here are waiting for the paired Mac, with a way to
+/// drop them when that Mac won't take them. Shown only while some wait.
+private struct PendingEditsRow: View {
+    let session: RemoteLibrarySession
+    @State private var confirmsDiscard = false
+
+    private var count: Int { session.pendingEditCount }
+
+    var body: some View {
+        Group {
+            if count > 0 {
+                SettingsRow(
+                    count == 1 ? "1 change waiting" : "\(count) changes waiting",
+                    caption: session.takesEdits
+                        ? "They go to \(session.macName) when it answers."
+                        : "\(session.macName) doesn't take changes from this Mac. They go once it does."
+                ) {
+                    CapsuleButton(title: "Discard…") { confirmsDiscard = true }
+                }
+            }
+        }
+        .confirmationDialog(
+            count == 1 ? "Discard the change waiting for \(session.macName)?"
+                : "Discard the \(count) changes waiting for \(session.macName)?",
+            isPresented: $confirmsDiscard
+        ) {
+            Button("Discard", role: .destructive) {
+                Task { await session.discardPendingEdits() }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("They are not made on \(session.macName), and can't be got back.")
+        }
     }
 }
