@@ -56,7 +56,8 @@ final class LiveServer: Sendable {
         let server = LibraryServer(configuration: .init(serverVersion: "9.8.7"),
                                    authenticator: devices, library: store, artwork: artwork,
                                    pairing: pairing)
-        listener = try HTTPListener.tls(identity: identity, loopbackOnly: true) {
+        listener = try HTTPListener.tls(identity: identity, loopbackOnly: true,
+                                        limits: LibraryServer.listenerLimits) {
             await server.respond(to: $0)
         }
         port = try await listener.start()

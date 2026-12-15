@@ -119,7 +119,8 @@ struct AlbumDetailView: View {
     private func memoryButton(_ proxy: ScrollViewProxy) -> some View {
         let count = model.memories(aboutAlbum: album.key).count
         if !model.canEditLibrary {
-            // Another Mac's record: no memories to jump to or add.
+            // Another Mac's record, when it doesn't take edits: no memories
+            // to jump to or add.
             EmptyView()
         } else if count > 0 {
             CapsuleButton(title: count == 1 ? "1 Memory" : "\(count) Memories",
@@ -664,8 +665,8 @@ struct LikeButton: View {
         if model.canEditLibrary {
             button(liked: liked)
         } else {
-            // Another Mac's likes are shown, not changed: a liked track keeps
-            // its heart, and there is nothing to click.
+            // Likes on a Mac that doesn't take edits are shown, not changed:
+            // a liked track keeps its heart, and there is nothing to click.
             CadenceIcon("heart.fill", size: glyphSize)
                 .foregroundStyle(Tokens.Palette.accent)
                 .frame(width: Self.side, height: Self.side)

@@ -157,11 +157,17 @@ public struct LibraryServer: Sendable {
         do {
             switch endpoint {
             case .ping:
-                // Cadence's own addition: the library's revision, so a
+                // Cadence's own additions: the library's revision, so a
                 // paired device can tell with one cheap request whether
-                // anything it shows has changed. Other clients ignore it.
+                // anything it shows has changed, and whether this Mac takes
+                // its edits, so it shows edit controls only when they work.
+                // Other clients ignore both.
                 let revision = try await endpoints.library.libraryRevision()
-                return ok("cadenceLibraryRevision", revision)
+                var canEdit = false
+                if let device { canEdit = await authenticator.mayEdit(device) }
+                return SubsonicResponse.ok([("cadenceLibraryRevision", revision),
+                                            ("cadenceCanEdit", canEdit)],
+                                           serverVersion: configuration.serverVersion).httpResponse()
             case .getOpenSubsonicExtensions:
                 return ok("openSubsonicExtensions",
                           [Extension(name: "apiKeyAuthentication", versions: [1]),

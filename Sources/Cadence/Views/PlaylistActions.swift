@@ -257,7 +257,7 @@ enum PlaylistMenu {
     /// offering a blank editor for a song that has a memory reads as though
     /// the memory were lost — and another can still be added beside it.
     static func memoryItems(_ subject: Memory.Subject, model: AppModel) -> [MenuItem] {
-        // Another Mac's library takes no memories; see `AppModel.visibleTabs`.
+        // Not for a Mac that doesn't take edits; see `AppModel.visibleTabs`.
         guard model.canEditLibrary else { return [] }
         guard let newest = model.memories(about: subject).first else {
             return [.action("Add Memory…", Symbol.memory) {
@@ -276,7 +276,7 @@ enum PlaylistMenu {
     /// dialog: choosing the destination is the whole interaction, and a
     /// library with three playlists should not open a window to pick one.
     static func destinations(model: AppModel, tracks: [Track]) -> MenuItem {
-        // Another Mac's playlists are not changed from here.
+        // Not for a Mac that doesn't take edits.
         guard model.canEditLibrary else {
             return .action("Add to Playlist", Symbol.addToPlaylist, enabled: false) {}
         }
@@ -314,7 +314,8 @@ enum PlaylistMenu {
                 playback.appendToQueue(tracks)
             },
         ]
-        // Another Mac's playlist can be played, not changed.
+        // A playlist on a Mac that doesn't take edits can be played, not
+        // changed.
         guard model.canEditLibrary else { return items }
         items += [
             .separator,
@@ -364,7 +365,7 @@ enum PlaylistMenu {
     /// A sidebar folder. Deleting it keeps its playlists, so unlike a
     /// playlist's Delete it goes straight through without a dialog.
     static func folder(_ folder: PlaylistFolder, model: AppModel) -> [MenuItem] {
-        // Another Mac's folders are changed on that Mac.
+        // Not for a Mac that doesn't take edits.
         guard model.canEditLibrary else { return [] }
         return [
             .action("Rename…", Symbol.rename) {
@@ -404,9 +405,9 @@ enum PlaylistMenu {
             .separator,
             destinations(model: model, tracks: tracks),
         ]
-        // Another Mac's tracks are not files here, and its library is not
+        // Another Mac's tracks are not files here, and its songs are not
         // changed from here.
-        guard model.canEditLibrary else {
+        guard model.ownsLibrary else {
             return start + memoryItems(.album(album.key), model: model)
         }
         return start + memoryItems(.album(album.key), model: model) + [
@@ -457,7 +458,7 @@ enum PlaylistMenu {
             items.append(.action(remove.title, Symbol.remove,
                                  shortcut: "⌫", destructive: true, remove.action))
         }
-        guard model.canEditLibrary else { return items }
+        guard model.ownsLibrary else { return items }
         items.append(.separator)
         items.append(.action("Remove from Library", Symbol.delete, destructive: true) {
             model.tracksPendingRemoval = [track]

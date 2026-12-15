@@ -35,9 +35,11 @@ public enum RemoteError: Error, Equatable, Sendable {
     case invalidResponse
     /// Asked for from the cache only, and the cache has no answer to it.
     case notCached
-    /// A change to a library that lives on another Mac. The server is
-    /// read-only, so the client refuses before asking.
+    /// A change to a library that lives on another Mac, which doesn't take
+    /// this device's edits. The client refuses before asking.
     case readOnly
+    /// The Mac refused this device's edits: its Can Edit switch is off.
+    case editsNotAllowed
     /// The Mac's Cadence is too old for what was asked: it answers the
     /// library but not this part of it.
     case newerServerNeeded
@@ -80,6 +82,8 @@ extension RemoteError {
             "This has not been opened while the Mac was reachable, so it is not available offline."
         case .readOnly:
             "This library is on another Mac and cannot be changed from here."
+        case .editsNotAllowed:
+            "The Mac doesn't take changes from this device. Turn on Can Edit for it in Cadence's Preferences › Sharing on the Mac."
         case .newerServerNeeded:
             "Update Cadence on the Mac to see this here."
         case .storageFailed(let message):

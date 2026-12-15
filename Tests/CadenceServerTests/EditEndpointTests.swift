@@ -103,6 +103,17 @@ struct EditEndpointTests {
         #expect(fixture.changes.all.isEmpty)
     }
 
+    @Test("ping tells a device whether this Mac takes its edits")
+    func pingSaysWhetherEditsAreAllowed() async throws {
+        let allowed = try await Fixture().get("ping")
+        #expect(allowed.isOK)
+        #expect(allowed.envelope["cadenceCanEdit"] as? Bool == true)
+        #expect(allowed.envelope["cadenceLibraryRevision"] != nil)
+
+        let refused = try await Fixture(canEdit: false).get("ping")
+        #expect(refused.envelope["cadenceCanEdit"] as? Bool == false)
+    }
+
     @Test("Without a key, nothing is looked at")
     func noKey() async throws {
         let fixture = try await Fixture()

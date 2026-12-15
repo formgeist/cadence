@@ -213,8 +213,9 @@ final class AppContainer {
 
         switch mode {
         case .live where remote != nil:
-            // The paired Mac's library: read-only, nothing to scan or watch,
-            // and nothing to share. History is kept on this Mac.
+            // The paired Mac's library: nothing to scan or watch, and nothing
+            // to share. Playlists, likes, memories and catalogs can be
+            // changed when that Mac allows it; history is kept on this Mac.
             let remote = remote!
             // Its own, always empty, list of folders: this Mac's folders are
             // not opened, and everything offered for them stays hidden.
@@ -223,9 +224,8 @@ final class AppContainer {
             playLogStore = remote.history
             similarCache = remote.history
             // No artwork store: covers can be read but not set, which is
-            // what hides the image editors. No memories either: they are
-            // hidden for a paired library, so none are read.
-            model = AppModel(store: remote.library, settings: settings)
+            // what hides the image editors. Memories are the paired Mac's.
+            model = AppModel(store: remote.library, settings: settings, memories: remote.library)
             model.pairedMacName = remote.macName
             importer = LibraryImporter(scanner: nil, bookmarks: scoped)
             artworkLoader = ArtworkLoader(store: remote.artwork)
@@ -308,6 +308,21 @@ final class AppContainer {
             }
             remote.onLibraryChanged = { [weak model = self.model] in
                 Task { await model?.load() }
+            }
+            model.pairedMacTakesEdits = remote.takesEdits
+            remote.onTakesEditsChanged = { [weak model = self.model] takes in
+                model?.pairedMacTakesEdits = takes
+            }
+            remote.onEditsSent = { [weak model = self.model, macName = remote.macName] outcome in
+                guard let model else { return }
+                if let message = RemoteLibrarySession.message(for: outcome, macName: macName) {
+                    model.actionError = message
+                }
+                // Refused edits leave the queue, and what the Mac has shows
+                // instead of them.
+                if case .sent(let report) = outcome, !report.refused.isEmpty {
+                    Task { await model.load() }
+                }
             }
             remote.start()
         }
@@ -460,7 +475,7 @@ struct CadenceCommands: Commands {
             // `CommandGroup(replacing: .newItem)` — worth doing, since both
             // windows share one AppModel and mirror each other, but that is a
             // decision about the app rather than about playlists.
-            // Another Mac's library is not changed from here.
+            // Another Mac's library is changed from here only when it allows.
             let canEdit = container.model.canEditLibrary
 
             Button("New Playlist…") {

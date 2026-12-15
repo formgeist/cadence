@@ -43,7 +43,7 @@ public struct SubsonicResponse: Sendable {
 
     private enum Content: Sendable {
         case empty
-        case payload(key: String, value: any Encodable & Sendable)
+        case payload([(key: String, value: any Encodable & Sendable)])
         case failure(Failure)
     }
 
@@ -59,7 +59,15 @@ public struct SubsonicResponse: Sendable {
     public static func ok(
         _ key: String, _ value: some Encodable & Sendable, serverVersion: String
     ) -> SubsonicResponse {
-        SubsonicResponse(content: .payload(key: key, value: value), serverVersion: serverVersion)
+        SubsonicResponse(content: .payload([(key, value)]), serverVersion: serverVersion)
+    }
+
+    /// A success carrying several values beside each other, as Cadence's
+    /// `ping` does.
+    public static func ok(
+        _ fields: [(key: String, value: any Encodable & Sendable)], serverVersion: String
+    ) -> SubsonicResponse {
+        SubsonicResponse(content: .payload(fields), serverVersion: serverVersion)
     }
 
     public static func failed(_ failure: Failure, serverVersion: String) -> SubsonicResponse {
@@ -112,9 +120,9 @@ public struct SubsonicResponse: Sendable {
             switch response.content {
             case .empty:
                 try body.encode("ok", forKey: Key("status"))
-            case .payload(let key, let value):
+            case .payload(let fields):
                 try body.encode("ok", forKey: Key("status"))
-                try body.encode(value, forKey: Key(key))
+                for (key, value) in fields { try body.encode(value, forKey: Key(key)) }
             case .failure(let failure):
                 try body.encode("failed", forKey: Key("status"))
                 var error = body.nestedContainer(keyedBy: Key.self, forKey: Key("error"))

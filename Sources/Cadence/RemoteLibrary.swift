@@ -140,9 +140,27 @@ final class RemoteLibrarySession {
     private let downloads: RemoteTrackSource
     /// Listening history and Last.fm answers, kept on this Mac in a database
     /// of their own, since the paired library cannot hold them. Memories are
-    /// not offered for a paired library; see `AppModel.visibleTabs`.
+    /// the paired Mac's, read and written through `library`.
     let history: SQLiteLibraryStore
+    /// Changes made here, waiting for the paired Mac to take them.
+    let edits: RemoteEditQueue
     private(set) var connection: RemoteConnection.State = .idle
+    /// Whether the paired Mac takes this Mac's edits, as it last said. Kept
+    /// between launches, so a Mac that is away at launch can still be
+    /// edited here, the edits waiting until it answers.
+    private(set) var takesEdits: Bool {
+        didSet { defaults.set(takesEdits, forKey: Self.takesEditsKey) }
+    }
+    private let defaults: UserDefaults
+    private static let takesEditsKey = settingsPrefix + "takesEdits"
+    /// How many of this Mac's changes wait for the paired Mac.
+    private(set) var pendingEditCount = 0
+
+    /// Called when the paired Mac starts or stops taking this Mac's edits.
+    var onTakesEditsChanged: ((Bool) -> Void)?
+    /// Called when the paired Mac answered edits sent to it, or refused
+    /// them.
+    var onEditsSent: ((RemoteLibraryStore.EditOutcome) -> Void)?
 
     /// Called when the Mac answers again after not answering, so the app
     /// can load what it could not while the Mac was away.
@@ -165,8 +183,10 @@ final class RemoteLibrarySession {
 
     var macName: String { credentials.server.name }
 
-    init(credentials: RemoteCredentials) throws {
+    init(credentials: RemoteCredentials, defaults: UserDefaults = .standard) throws {
         self.credentials = credentials
+        self.defaults = defaults
+        takesEdits = defaults.bool(forKey: Self.takesEditsKey)
         let folder = Self.folderName(for: credentials)
         // Caches, because the system may empty it when space runs short:
         // nothing here is anything a second download cannot replace.
@@ -176,17 +196,21 @@ final class RemoteLibrarySession {
         client = RemoteLibraryClient(
             credentials: credentials,
             cache: RemoteMetadataCache(directory: cacheRoot.appendingPathComponent("metadata")))
-        library = RemoteLibraryStore(client: client)
+        // Application Support, not Caches: an edit is the user's work, and
+        // must outlive the system emptying caches. Removed with the history
+        // when the Mac is forgotten.
+        let supportURL = try SQLiteLibraryStore.defaultURL().deletingLastPathComponent()
+            .appendingPathComponent("Remote/\(folder)", isDirectory: true)
+        edits = RemoteEditQueue(file: supportURL.appendingPathComponent("edits.json"))
+        library = RemoteLibraryStore(client: client, edits: edits)
         artwork = RemoteArtworkStore(client: client,
                                      directory: cacheRoot.appendingPathComponent("artwork"))
         downloads = RemoteTrackSource(downloader: client,
                                       directory: cacheRoot.appendingPathComponent("tracks"))
         // Application Support, beside this Mac's own library: history is not
         // a cache, and should outlive one being emptied.
-        let historyURL = try SQLiteLibraryStore.defaultURL().deletingLastPathComponent()
-            .appendingPathComponent("Remote/\(folder)", isDirectory: true)
-        try FileManager.default.createDirectory(at: historyURL, withIntermediateDirectories: true)
-        history = try SQLiteLibraryStore(url: historyURL.appendingPathComponent("history.sqlite"))
+        try FileManager.default.createDirectory(at: supportURL, withIntermediateDirectories: true)
+        history = try SQLiteLibraryStore(url: supportURL.appendingPathComponent("history.sqlite"))
         let monitor = RemoteConnection(client: client)
         self.monitor = monitor
         revisions = LibraryRevisionWatcher(client: client)
@@ -200,6 +224,21 @@ final class RemoteLibrarySession {
     }
 
     func start() {
+        let library = library
+        let takesEdits = takesEdits
+        Task { [weak self] in
+            await library.setEditsAllowed(takesEdits)
+            await library.onEditsSent { outcome in
+                await MainActor.run { self?.editsSent(outcome) }
+            }
+        }
+        let edits = edits
+        Task { [weak self] in
+            for await count in await edits.counts() {
+                guard let self else { return }
+                self.pendingEditCount = count
+            }
+        }
         let monitor = monitor
         watcher = Task { [weak self] in
             var wasAway = false
@@ -241,17 +280,78 @@ final class RemoteLibrarySession {
     }
 
     /// Asks the Mac whether its library has changed, and has the app read it
-    /// again if so. Only while connected: reconnecting reads it anyway.
+    /// again if so; and whether it takes this Mac's edits, sending any that
+    /// wait when it does. Only while connected: reconnecting reads it anyway.
     func checkForChanges() async {
         guard case .connected = connection, !isCheckingForChanges else { return }
         isCheckingForChanges = true
         defer { isCheckingForChanges = false }
         do {
-            if try await revisions.check() { onLibraryChanged?() }
+            let status = try await client.status()
+            await setTakesEdits(status.canEdit)
+            if await revisions.check(status.revision) { onLibraryChanged?() }
+            if status.canEdit { Task { await library.sendPendingEdits() } }
         } catch let error as RemoteError {
             report(error)
         } catch {
             // Cancellation.
+        }
+    }
+
+    private func setTakesEdits(_ takes: Bool) async {
+        await library.setEditsAllowed(takes)
+        guard takes != takesEdits else { return }
+        takesEdits = takes
+        onTakesEditsChanged?(takes)
+    }
+
+    private func editsSent(_ outcome: RemoteLibraryStore.EditOutcome) {
+        if case .failed(.editsNotAllowed) = outcome, takesEdits {
+            takesEdits = false
+            onTakesEditsChanged?(false)
+        }
+        onEditsSent?(outcome)
+        // Everything else already shows as it will on the Mac; a catalog's
+        // albums are the Mac's to work out, so its answer is read now rather
+        // than at the next check.
+        if case .sent(let report) = outcome, report.applied.contains(where: {
+            if case .saveCatalog = $0.kind { true } else { false }
+        }) {
+            Task { await checkForChanges() }
+        }
+    }
+
+    /// Drops the changes waiting for the Mac, for when it won't take them.
+    func discardPendingEdits() async {
+        await edits.discardAll()
+        onLibraryChanged?()
+    }
+
+    /// What to tell the listener about edits the Mac answered: nothing when
+    /// it took them all.
+    static func message(for outcome: RemoteLibraryStore.EditOutcome, macName: String) -> String? {
+        switch outcome {
+        case .sent(let report):
+            guard !report.refused.isEmpty else { return nil }
+            let what = report.refused.count == 1 ? "A change" : "\(report.refused.count) changes"
+            let statuses = Set(report.refused.map(\.answer.status))
+            let why: String = if statuses == [.stale] {
+                "what was changed had changed there first"
+            } else if statuses == [.notFound] {
+                "what was changed is no longer there"
+            } else if statuses == [.invalid], let message = report.refused.first?.answer.message {
+                message
+            } else {
+                "it had changed there first"
+            }
+            return "\(what) couldn't be made on \(macName): \(why). It now shows as it is there."
+        case .failed(.editsNotAllowed):
+            return "\(macName) doesn't take changes from this Mac. Turn on Can Edit for this Mac in "
+                + "Cadence's Preferences › Sharing there; your changes wait until then."
+        case .failed(.newerServerNeeded):
+            return "Update Cadence on \(macName) to send it your changes. They wait until then."
+        case .failed(let error):
+            return "Your changes couldn't be sent to \(macName): \(error.message) They'll be sent again."
         }
     }
 

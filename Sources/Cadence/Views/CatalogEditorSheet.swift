@@ -119,7 +119,9 @@ struct CatalogEditorSheet: View {
                     .opacity(matches.isEmpty ? 0.4 : 1)
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(matches.count == 1 ? "1 album matches" : "\(matches.count) albums match")
+                    Text(!model.canPreviewCatalog(definition)
+                         ? "\(model.pairedMacName ?? "The other Mac") picks out the albums"
+                         : matches.count == 1 ? "1 album matches" : "\(matches.count) albums match")
                         .font(Tokens.Typography.sans(13, .semibold))
                         .foregroundStyle(Tokens.Palette.textPrimary)
                     Text(canSave ? definition.summary(in: model.catalogContext) : "Fill in a rule to see what it picks out.")

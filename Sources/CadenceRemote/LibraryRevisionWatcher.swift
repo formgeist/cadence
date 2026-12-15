@@ -22,7 +22,13 @@ public actor LibraryRevisionWatcher {
 
     /// True when the revision differs from the one the last check saw.
     public func check() async throws -> Bool {
-        guard let revision = try await fetch() else { return false }
+        check(try await fetch())
+    }
+
+    /// True when `revision`, read elsewhere, differs from the one the last
+    /// check saw.
+    public func check(_ revision: Int64?) -> Bool {
+        guard let revision else { return false }
         defer { known = revision }
         guard let known else { return false }
         return known != revision
