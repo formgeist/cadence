@@ -15,6 +15,36 @@ public struct PairedDevice: Codable, Sendable, Identifiable, Equatable {
     /// The last time the device made an authenticated request, to the nearest
     /// minute or so. Nil until it has made one.
     public var lastSeenAt: Date?
+    /// Whether the device may change the library: playlists, likes, memories
+    /// and catalogs, through `applyCadenceEdits`. Set on the Mac, off until
+    /// the user turns it on, so pairing alone never lets a device write.
+    public var canEdit: Bool = false
+
+    init(id: ID, name: String, keyDigest: Data, pairedAt: Date, lastSeenAt: Date?,
+         canEdit: Bool = false) {
+        self.id = id
+        self.name = name
+        self.keyDigest = keyDigest
+        self.pairedAt = pairedAt
+        self.lastSeenAt = lastSeenAt
+        self.canEdit = canEdit
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, name, keyDigest, pairedAt, lastSeenAt, canEdit
+    }
+
+    /// A file written before edits existed has no `canEdit`: those devices
+    /// read as not allowed, so an update changes nothing they can do.
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(ID.self, forKey: .id)
+        name = try container.decode(String.self, forKey: .name)
+        keyDigest = try container.decode(Data.self, forKey: .keyDigest)
+        pairedAt = try container.decode(Date.self, forKey: .pairedAt)
+        lastSeenAt = try container.decodeIfPresent(Date.self, forKey: .lastSeenAt)
+        canEdit = try container.decodeIfPresent(Bool.self, forKey: .canEdit) ?? false
+    }
 }
 
 /// The devices paired with this Mac, and the only place their keys are
@@ -109,6 +139,14 @@ public actor PairedDeviceStore: Authenticator {
         devices[device] != nil
     }
 
+    public func mayEdit(_ device: PairedDevice.ID) async -> Bool {
+        devices[device]?.canEdit ?? false
+    }
+
+    public func name(of device: PairedDevice.ID) async -> String? {
+        devices[device]?.name
+    }
+
     // MARK: - Pairing and revoking
 
     /// Adds a device and returns the key it must present from now on. This is
@@ -149,6 +187,14 @@ public actor PairedDeviceStore: Authenticator {
             throw StoreError.unknownDevice
         }
         byDigest[device.keyDigest] = nil
+        try save()
+    }
+
+    /// Lets a device change the library, or stops it. Takes effect on the
+    /// device's next request, whether or not the file could be rewritten.
+    public func setCanEdit(_ canEdit: Bool, for id: PairedDevice.ID) throws {
+        guard devices[id] != nil else { throw StoreError.unknownDevice }
+        devices[id]?.canEdit = canEdit
         try save()
     }
 

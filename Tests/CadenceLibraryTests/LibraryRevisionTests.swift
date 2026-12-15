@@ -107,13 +107,27 @@ struct LibraryRevisionTests {
         }
     }
 
-    @Test("Writing a memory does not move the revision: memories are not shared")
+    @Test("Memory edits move the revision: memories are shared with paired devices")
     func memories() async throws {
         try await withStore { store in
             let track = makeTrack("Morning Static")
             try await store.upsert([track])
+            var memory = Memory(subject: .init(track: track), text: "Rain on the roof")
+            let created = try await moves(store) { try await store.saveMemory(memory) }
+            #expect(created)
+            memory.text = "Rain on the tin roof"
+            let changed = try await moves(store) { try await store.saveMemory(memory) }
+            #expect(changed)
+            let deleted = try await moves(store) { try await store.deleteMemory(memory.id) }
+            #expect(deleted)
+        }
+    }
+
+    @Test("Recording a paired device's edit does not move the revision")
+    func appliedEdits() async throws {
+        try await withStore { store in
             let moved = try await moves(store) {
-                try await store.saveMemory(Memory(subject: .init(track: track), text: "Rain on the roof"))
+                try await store.recordAppliedEdit(device: UUID(), id: UUID(), answer: "{}", at: Date())
             }
             #expect(!moved)
         }

@@ -95,12 +95,16 @@ nothing about sockets, so every endpoint is tested by calling it directly.
 **No dependency.** The listener is Network.framework, and the HTTP parser is
 ours.
 
-**The library is read-only by construction, at three levels.** Everything
-under `/rest/` is reached with `GET` or `HEAD` only; the router refuses `POST`
-there. The route table holds no endpoint that changes anything. A test asserts
-that the Subsonic API's write endpoints are not routed. The one request that
-changes anything is `POST /pair`, described under Pairing, which can add a
-paired device and nothing else.
+**The library has one narrow write path, closed by default.** Everything
+under `/rest/` is reached with `GET` or `HEAD` only, and the router refuses
+`POST` there, except on one exact path, `/rest/applyCadenceEdits`, which takes
+`POST` and nothing else. That route changes playlists, folders, likes,
+memories and catalogs, and only for a device the user has allowed to edit;
+a newly paired device may not. It is described under "Edits from paired
+devices". No other endpoint changes anything, and a test asserts that the
+Subsonic API's write endpoints (`createPlaylist`, `star` and the rest) are not
+routed. The other request that changes anything is `POST /pair`, described
+under Pairing, which can add a paired device and nothing else.
 
 **One request per connection.** Every response carries `Connection: close`.
 This removes pipelining and any question of where one request ends and the
@@ -484,6 +488,14 @@ without switching the server on. Removing one asks first, then locks the
 device out at once. If the change cannot be written to disk, Preferences says
 so: a device removed only in memory would be back after a restart.
 
+**Can Edit**, a switch on each device's row, lets that device change
+playlists, likes, memories and catalogs. It is off for every device until
+turned on, including devices paired before it existed (their records have no
+`canEdit` and read as off). Turning it off stops the device's next edit.
+An edit a device makes shows in the window as an agent's does: the changed
+part is read again, and the banner names the device ("Vera's iPhone created
+the playlist “Late night”"). A batch of several edits is one notice.
+
 **The fingerprint** is shown in sixteen groups of four while sharing is on,
 for comparing by eye with what the phone shows for a paired server.
 
@@ -506,6 +518,7 @@ to the wrong endpoint fails to parse instead of finding something else.
 | Playlist | `pl-` and a lowercase UUID | The playlist's stored id |
 | Playlist folder | `pf-` and a lowercase UUID | The folder's stored id |
 | Catalog | `ca-` and a lowercase UUID | The catalog's stored id |
+| Memory | `me-` and a lowercase UUID | The memory's stored id |
 | Cover art | 64 hex characters | The artwork's content address |
 
 An id that is malformed, of the wrong kind, never issued or no longer in the
@@ -555,7 +568,9 @@ this sends neither, and a client then shows every playlist at the top level.
 where the playlist repeats it. The Mac records when a playlist last changed
 and not when it was made, so `created` and `changed` both carry that date, and
 both are left out for a playlist older than the record. A playlist with no
-cover of its own borrows the first one among its songs.
+cover of its own borrows the first one among its songs. Each playlist also
+carries `cadenceVersion`, the version an edit to it is made against (see
+"Edits from paired devices").
 
 **Liked Songs are `getStarred2`.** Songs come back most recently liked first,
 each with the moment it was liked in `starred`. The Mac likes songs only, so
@@ -569,8 +584,8 @@ file. Without it a client plays every file at its mastered level, and loud
 masters play far above quiet ones. A Mac too old to send it reads as
 untagged. The client adds a server's `baseGain`, which Cadence never sends.
 
-Both are read-only, like everything else: there is no endpoint to create or
-change a playlist, or to like a song.
+Neither is changed through the Subsonic write endpoints, which are not
+routed. A device allowed to edit changes both through `applyCadenceEdits`.
 
 **Genres are `getGenres`,** grouped the way the Mac's Genres screen groups
 them: an album sits under the tag most of its tracks carry, with case and
@@ -584,12 +599,106 @@ advertised as `cadenceCatalogs`. The protocol has nothing like them. The Mac
 works the rules out, so a client never has to: the list gives each catalog's
 name, its rules as the one line the Mac shows (`summary`), its album count
 and up to four covers; `getCadenceCatalog` adds the albums, in the catalog's
-own order, as list entries without songs. The rules themselves are not sent,
-since nothing can edit them from a client.
+own order, as list entries without songs. `getCadenceCatalog` also sends the
+rules themselves as `cadenceRules`, for an editor: `match`, `sort` and
+`rules`, each rule with `field`, `op` and `text`, `number` or `upperNumber`
+as it needs, a playlist rule naming its playlist by `pl-…` id. It is the
+shape `saveCatalog` takes back. Both carry `cadenceVersion`. A Mac from
+before 0.4.12 sends neither, and a client leaves that catalog read-only.
 
 A Mac from before 0.4.1 answers `getGenres` and both catalog endpoints with
 "Unknown endpoint.", which the client turns into `newerServerNeeded`, so the
 app can say to update Cadence on the Mac.
+
+**Memories are `getCadenceMemories`,** advertised as `cadenceMemories`: every
+memory, newest first. Each has its `me-…` id, the album it is about
+(`albumId`, `album`, `albumArtist`, `year`), `songTitle` and `songArtist` when
+it is about one song on that album, its `text`, `created`, `changed` and
+`cadenceVersion`. A song is named by title and artist, not by id, because a
+memory outlives the file it was written beside; `albumId` may name an album
+that has left the library, and `getAlbum` then answers "Not found." Memories
+move `libraryRevision` (migration v21), so a device sees a new one when it
+next reloads.
+
+## Edits from paired devices
+
+`POST /rest/applyCadenceEdits?apiKey=…`, advertised as `cadenceEdits`. The
+body is JSON, `Content-Type: application/json` (anything else is 415, as for
+pairing), at most 256 KB:
+
+```json
+{"edits": [
+  {"id": "<lowercase UUID>", "kind": "addSongs", "playlist": "pl-…", "songs": ["tr-…"]},
+  {"id": "<lowercase UUID>", "kind": "renamePlaylist", "playlist": "pl-…", "name": "Dusk", "base": 1765800000123}
+]}
+```
+
+**Who.** A device whose Can Edit switch is on (`PairedDevice.canEdit`).
+Anyone else gets error 50, "This Mac doesn't allow edits from this device.",
+and nothing is read from the body. A missing or wrong key is refused as on
+every other endpoint.
+
+**What.** `LibraryEditor` applies the edits in order, one batch at a time (it
+is an actor), so the check that an edit is current and the write it allows
+are not split by another device's batch. The rules on names, memory text and
+catalog rules are the agent write tools', shared with `LibraryWriteTools`.
+
+| Kind | Takes | Version |
+|---|---|---|
+| `setLiked` | `songs`, `liked` | — |
+| `createPlaylist` | `playlist` (a new `pl-` id), `name`, `folder`? | — |
+| `renamePlaylist` | `playlist`, `name` | `base` |
+| `deletePlaylist` | `playlist` | `base` |
+| `movePlaylist` | `playlist`, `folder`? (absent: top level) | — |
+| `addSongs` | `playlist`, `songs` | — |
+| `removeSongs` | `playlist`, `positions` | `base` |
+| `moveSongs` | `playlist`, `positions`, `to` | `base` |
+| `createFolder` | `folder` (a new `pf-` id), `name` | — |
+| `renameFolder` | `folder`, `name` | — |
+| `deleteFolder` | `folder` | — |
+| `saveCatalog` | `catalog`, `name`, `rules` | `base` to change; none to create |
+| `deleteCatalog` | `catalog` | `base` |
+| `saveMemory` | `memory`, `text`; and `album` or `song` to create | `base` to change; none to create |
+| `deleteMemory` | `memory` | `base` |
+
+**New things are named by the device.** A device makes the id of a playlist,
+folder, catalog or memory it creates, so edits it queues after the create can
+name it before the Mac has seen it. An id already in use is refused.
+
+**Stale edits are refused, not merged.** An edit that depends on what the
+device last saw (positions, a rename, a delete, new text for a memory or
+rules for a catalog) carries that item's `cadenceVersion` as `base`: its
+`updatedAt` in whole milliseconds, 0 for a playlist older than the record.
+Milliseconds rather than the protocol's ISO dates, which keep whole seconds,
+so two edits in one second still read as two versions. If the item has
+changed since, the edit is answered `stale` with the version now, and the
+device reloads and shows the newer state. Edits that are right whatever
+happened meanwhile carry no version: liking, adding songs to the end,
+creating, filing a playlist. Folders keep no date, so their edits carry none
+and the last rename wins.
+
+**Things that went away meanwhile.** A song that has left the library is
+skipped by `setLiked` and `addSongs`, which still apply to the rest. A
+playlist created in a folder that has since been deleted is made at the top
+level. Anything else that is gone answers `notFound`.
+
+**Each edit once.** The answer to each edit is kept under the device and the
+edit's id (`appliedEdit`, migration v22, pruned after 30 days). An edit sent
+again, because the device never heard the answer, gets the same answer and
+changes nothing. Ids are per device.
+
+**Answers.** `cadenceEdits.edit` holds one answer per edit, in order: `id`,
+`status` (`applied`, `stale`, `notFound`, `invalid`), `version` (the item's
+new version when applied; its current one when stale) and, for `invalid`, a
+`message`. One refused edit doesn't stop the rest. A body that is not a batch
+(not JSON, no `edits`, an edit without a lowercase UUID `id`, one id twice,
+more than 100 edits) is refused whole with error 10. If the library cannot be
+written, the answer is error 0, "The library could not be changed."; the
+edits answered before it are kept, and a device sending the batch again gets
+their answers back.
+
+**Older Macs** answer "Unknown endpoint." and don't list `cadenceEdits`, so a
+client knows not to send edits to them.
 
 **Cost.** Album lists are built from one grouped query over the track table
 and never load tracks. `getAlbum` and `getArtist` read only the rows they
@@ -672,6 +781,8 @@ Set in `HTTPRequestParser.Limits`, `HTTPListener.Limits` and
 | Query parameters | 64 | 414 |
 | Request body, `GET` and `HEAD` | 0 bytes | 413 |
 | Request body, `POST` | 1 KB, length declared | 413, or 411 with no length |
+| Request body, `POST /rest/applyCadenceEdits` | 256 KB | 413 |
+| Edits in one `applyCadenceEdits` | 100 | Error 10 |
 | Open connections | 32 | Closed unanswered |
 | Time to send the request head | 10 s | 408 |
 | Failed sign-ins from one address | 10 in 60 s, then blocked for 60 s | 429 with `Retry-After` |
@@ -825,8 +936,9 @@ not part of the protocol and read as empty. Every write throws `RemoteError.read
 `RemoteArtworkStore` fetches covers by the id a track already holds and keeps
 each answer on disk under a digest of the id and size.
 
-**Editing the library on a phone.** The sharing protocol stays read-only:
-nothing paired with a Mac can change its library. A library on the phone
+**Editing the library on a phone.** The client does not yet send edits to a
+paired Mac: every write to a paired library throws `RemoteError.readOnly`,
+whatever the Mac allows. A library on the phone
 itself (`LocalLibrary`, in CadenceLocal) is read through the same client
 and an in-process server, but its playlists and likes are edited around
 the protocol, straight in its own store, by `LocalLibrary`'s editing
@@ -839,10 +951,9 @@ Catalogs and memories are edited the same way. A catalog is named by its
 `ca-…` id; since the protocol sends a catalog's summary and not its rules,
 the phone's editor reads the rules with `LocalLibrary.catalog(_:)` and its
 suggestions and live count with `catalogEditor()`, both straight from the
-store. Memories have no endpoint at all, so they are read and written only
-through `LocalLibrary`: an album by its stable id, a song by its `tr-…` id,
-and a memory by its own UUID, which never goes on the wire. A memory write
-moves no revision, since nothing shares memories.
+store. Memories are read and written through `LocalLibrary`: an album by
+its stable id, a song by its `tr-…` id, and a memory by its own UUID. A
+memory write moves the revision, as it does on the Mac (migration v21).
 
 ## The Mac as a client
 
@@ -897,7 +1008,7 @@ When the Mac answers again, the library loads again.
 **Changes on the other Mac.** `ping` answers with `cadenceLibraryRevision`, a
 number kept in the library database (`libraryRevision`, migration v16).
 Triggers on `track`, `playlist`, `playlistItem` and `likedTrack` (and, from
-migration v18, `playlistFolder`; from v19, `catalog`) move it on
+migration v18, `playlistFolder`; from v19, `catalog`; from v21, `memory`) move it on
 every insert, update and delete, so the scanner, the app and agents all move
 it without each remembering to. Plays do not. While connected, the client
 pings every 30 seconds and whenever the app comes to the front;
@@ -916,7 +1027,10 @@ reported as changed.
   path.
 - **Fuzzing in CI.** The fuzz tests are ordinary tests with fixed seeds, so
   they run on every push and a failure reproduces: the request parser (random
-  bytes, mutated `GET`, mutated `POST`), byte ranges, and the pairing payload.
+  bytes, mutated `GET`, mutated `POST`), mutated `applyCadenceEdits` bodies,
+  byte ranges, and the pairing payload.
+- **Edits**: `EditEndpointTests` sends every kind of edit to a real store,
+  with stale versions, replayed ids, refused devices and malformed batches.
 - **Large data.** Tests compare big blobs with a helper that returns a `Bool`.
   A failed `#expect(a == b)` on 300,000 bytes made the test framework spend
   over eight minutes computing a difference to print.

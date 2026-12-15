@@ -19,7 +19,9 @@ import CadenceServer
 /// - **Its own port**, 4534, so it can run beside the app's sharing on 4533.
 ///
 /// Both are kept between runs, so a simulator stays paired across restarts.
-/// `--share-demo --reset` forgets them first.
+/// `--share-demo --reset` forgets them first. `--allow-edits` lets every
+/// device paired with the demo change the library, as the Can Edit switch
+/// in Preferences does, and prints each edit as the app's banner would.
 ///
 /// A pairing code works once and lasts five minutes. Whenever none is open,
 /// the harness opens a new one and prints its link, so there is always one
@@ -30,13 +32,15 @@ enum ShareDemoHarness {
     struct Options {
         var libraryPath: URL?
         var reset = false
+        var allowEdits = false
     }
 
     static let port: UInt16 = 4534
 
     static func parse(_ arguments: [String]) -> Options? {
         guard arguments.contains("--share-demo") else { return nil }
-        var options = Options(reset: arguments.contains("--reset"))
+        var options = Options(reset: arguments.contains("--reset"),
+                              allowEdits: arguments.contains("--allow-edits"))
         if let flag = arguments.firstIndex(of: "--library") {
             let value = arguments.index(after: flag)
             if arguments.indices.contains(value) {
@@ -69,6 +73,12 @@ enum ShareDemoHarness {
             devicesURL: { devicesURL },
             identityStore: { identityStore },
             port: port)
+        if options.allowEdits {
+            await backend.onEdits { _, notice in
+                print("Edit: \(notice)")
+                fflush(stdout)
+            }
+        }
         let endpoint = try await backend.start(advertisedName: "Cadence Demo")
         let host = ProcessInfo.processInfo.hostName
 
@@ -78,6 +88,7 @@ enum ShareDemoHarness {
             Address      https://\(host):\(endpoint.port)  (also 127.0.0.1 for the simulator)
             Fingerprint  \(endpoint.fingerprint)
             Paired       \(try await backend.devices().map(\.name).joined(separator: ", "))
+            Edits        \(options.allowEdits ? "allowed for every paired device" : "off (--allow-edits to allow)")
 
             Ctrl-C to stop.
             """)
@@ -85,6 +96,11 @@ enum ShareDemoHarness {
 
         // Keep a pairing code open, and print each new one's link.
         while true {
+            if options.allowEdits {
+                for device in try await backend.devices() where !device.canEdit {
+                    try await backend.setCanEdit(true, for: device.id)
+                }
+            }
             if await backend.currentPairing() == nil, let offer = await backend.beginPairing() {
                 let expires = offer.expiresAt.formatted(date: .omitted, time: .standard)
                 for (label, linkHost) in [("Simulator", "127.0.0.1"), ("Phone", host)] {

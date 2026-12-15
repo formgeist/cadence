@@ -170,6 +170,22 @@ final class SharingController {
         await refreshDevices()
     }
 
+    /// Lets a device change playlists, likes, memories and catalogs, or
+    /// stops it. Stopping takes effect at once; what can fail is writing it
+    /// down, and that is said.
+    func setCanEdit(_ canEdit: Bool, for device: SharedDevice) async {
+        do {
+            try await backend.setCanEdit(canEdit, for: device.id)
+            lastError = nil
+        } catch {
+            lastError = canEdit
+                ? "\(device.name) could not be allowed to make changes."
+                : "\(device.name) can no longer make changes, but the change could not be "
+                    + "saved. If it can make changes again after Cadence restarts, turn it off again."
+        }
+        await refreshDevices()
+    }
+
     // MARK: - Pairing
 
     func beginPairing() async {

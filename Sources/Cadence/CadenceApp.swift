@@ -243,11 +243,19 @@ final class AppContainer {
                     ? MockPlayLogStore(library: store) : store
                 similarCache = store
                 let artwork = try DiskArtworkStore.makeDefault()
-                sharingBackend = LiveSharingBackend(library: store, artwork: artwork)
+                let backend = LiveSharingBackend(library: store, artwork: artwork)
+                sharingBackend = backend
                 let scanner = LibraryScanner(
                     store: store, artwork: artwork, router: Self.metadataRouter)
                 model = AppModel(store: store, settings: settings, artwork: artwork,
                                  memories: store)
+                // An edit from a paired device shows here as an agent's does:
+                // the changed part is read again and the banner says who.
+                Task { [model] in
+                    await backend.onEdits { change, notice in
+                        await model.applyChange(AppModel.LibraryParts(change.parts), notice: notice)
+                    }
+                }
                 agentsController = AgentAccessController(
                     library: store, model: model, settings: settings,
                     keychain: KeychainStore(service: AgentAccessController.keychainService))

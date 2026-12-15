@@ -10,6 +10,8 @@ struct SharedDevice: Identifiable, Equatable, Sendable {
     var name: String
     var pairedAt: Date
     var lastSeenAt: Date?
+    /// Whether it may change playlists, likes, memories and catalogs here.
+    var canEdit = false
 }
 
 /// Where a running server can be reached, less the host: the Mac's name on
@@ -41,6 +43,8 @@ protocol SharingBackend: Sendable {
     /// The device's key stops working before this returns, even when it
     /// throws: a throw means the change could not be written to disk.
     func revoke(_ id: SharedDevice.ID) async throws
+    /// Lets a device change the library, or stops it, from its next request.
+    func setCanEdit(_ canEdit: Bool, for id: SharedDevice.ID) async throws
     /// Nil when the server is not running.
     func beginPairing() async -> PairingOffer?
     /// The code still open, or nil once it has been used, has run out or was
@@ -72,6 +76,24 @@ actor LiveSharingBackend: SharingBackend {
     private var deviceStore: PairedDeviceStore?
     private var listener: HTTPListener?
     private var pairing: PairingSession?
+    private var editHandler: (@Sendable (LibraryChange, _ notice: String) async -> Void)?
+
+    /// Who hears about edits paired devices make: the app, which re-reads
+    /// what changed and says who changed it.
+    func onEdits(_ handler: @escaping @Sendable (LibraryChange, _ notice: String) async -> Void) {
+        editHandler = handler
+    }
+
+    private func edited(_ change: LibraryChange, by device: PairedDevice.ID) async {
+        let name = await deviceStore?.name(of: device) ?? "A paired device"
+        await editHandler?(change, Self.notice(for: change.summary, by: name))
+    }
+
+    /// `Created the playlist “X”` becomes `Vera’s iPhone created the playlist “X”`.
+    static func notice(for summary: String, by device: String) -> String {
+        guard let first = summary.first else { return "\(device) changed the library" }
+        return device + " " + first.lowercased() + summary.dropFirst()
+    }
 
     /// The defaults are the app's real file and keychain item. Tests pass
     /// their own, so they never read or replace the user's.
@@ -107,11 +129,13 @@ actor LiveSharingBackend: SharingBackend {
         let session = PairingSession(devices: devices)
         let server = LibraryServer(
             configuration: .init(serverVersion: serverVersion),
-            authenticator: devices, library: library, artwork: artwork, pairing: session)
+            authenticator: devices, library: library, artwork: artwork, pairing: session,
+            onChange: { [weak self] change, device in await self?.edited(change, by: device) })
 
         func open(on port: UInt16?) async throws -> (HTTPListener, UInt16) {
             let listener = try HTTPListener.tls(
-                identity: identity, port: port, advertisedName: advertisedName
+                identity: identity, port: port, advertisedName: advertisedName,
+                limits: LibraryServer.listenerLimits
             ) { await server.respond(to: $0) }
             do {
                 return (listener, try await listener.start())
@@ -147,8 +171,13 @@ actor LiveSharingBackend: SharingBackend {
 
     func devices() async throws -> [SharedDevice] {
         try await store().all().map {
-            SharedDevice(id: $0.id, name: $0.name, pairedAt: $0.pairedAt, lastSeenAt: $0.lastSeenAt)
+            SharedDevice(id: $0.id, name: $0.name, pairedAt: $0.pairedAt, lastSeenAt: $0.lastSeenAt,
+                         canEdit: $0.canEdit)
         }
+    }
+
+    func setCanEdit(_ canEdit: Bool, for id: SharedDevice.ID) async throws {
+        try await store().setCanEdit(canEdit, for: id)
     }
 
     func revoke(_ id: SharedDevice.ID) async throws {
@@ -184,6 +213,7 @@ struct UnavailableSharingBackend: SharingBackend {
     func stop() async {}
     func devices() async throws -> [SharedDevice] { [] }
     func revoke(_ id: SharedDevice.ID) async throws {}
+    func setCanEdit(_ canEdit: Bool, for id: SharedDevice.ID) async throws {}
     func beginPairing() async -> PairingOffer? { nil }
     func currentPairing() async -> PairingOffer? { nil }
     func cancelPairing() async {}
@@ -201,7 +231,8 @@ actor PreviewSharingBackend: SharingBackend {
         SharedDevice(id: UUID(uuidString: "11111111-1111-4111-8111-111111111111")!,
                      name: "Vera’s iPhone",
                      pairedAt: Date(timeIntervalSince1970: 1_793_000_000),
-                     lastSeenAt: Date(timeIntervalSince1970: 1_794_700_000)),
+                     lastSeenAt: Date(timeIntervalSince1970: 1_794_700_000),
+                     canEdit: true),
         SharedDevice(id: UUID(uuidString: "22222222-2222-4222-8222-222222222222")!,
                      name: "Studio iPad",
                      pairedAt: Date(timeIntervalSince1970: 1_794_200_000),
@@ -215,6 +246,11 @@ actor PreviewSharingBackend: SharingBackend {
     func stop() async { offer = nil }
     func devices() async throws -> [SharedDevice] { current }
     func revoke(_ id: SharedDevice.ID) async throws { current.removeAll { $0.id == id } }
+
+    func setCanEdit(_ canEdit: Bool, for id: SharedDevice.ID) async throws {
+        guard let index = current.firstIndex(where: { $0.id == id }) else { return }
+        current[index].canEdit = canEdit
+    }
 
     func beginPairing() async -> PairingOffer? {
         let made = PairingOffer(token: String(repeating: "preview-", count: 5) + "abc",

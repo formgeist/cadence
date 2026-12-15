@@ -17,6 +17,12 @@ public protocol Authenticator: Sendable {
     /// Whether a device is still paired. A download token names its device,
     /// and is refused once that device is revoked.
     func isPaired(_ device: PairedDevice.ID) async -> Bool
+
+    /// Whether a device may change the library through `applyCadenceEdits`.
+    func mayEdit(_ device: PairedDevice.ID) async -> Bool
+
+    /// The device's name, for the Mac to say who made an edit.
+    func name(of device: PairedDevice.ID) async -> String?
 }
 
 /// One key, fixed for the life of the process. For the debug harness, the
@@ -29,10 +35,13 @@ public struct FixedKeyAuthenticator: Authenticator {
     private let digest: SHA256.Digest
     /// The one device this key stands for.
     public let deviceID: PairedDevice.ID
+    /// Whether the one device may edit. Off unless the caller says so.
+    public let canEdit: Bool
 
-    public init(key: String, deviceID: PairedDevice.ID = UUID()) {
+    public init(key: String, deviceID: PairedDevice.ID = UUID(), canEdit: Bool = false) {
         digest = SHA256.hash(data: Data(key.utf8))
         self.deviceID = deviceID
+        self.canEdit = canEdit
     }
 
     public func device(forAPIKey apiKey: String) async -> PairedDevice.ID? {
@@ -43,5 +52,13 @@ public struct FixedKeyAuthenticator: Authenticator {
 
     public func isPaired(_ device: PairedDevice.ID) async -> Bool {
         device == deviceID
+    }
+
+    public func mayEdit(_ device: PairedDevice.ID) async -> Bool {
+        canEdit && device == deviceID
+    }
+
+    public func name(of device: PairedDevice.ID) async -> String? {
+        device == deviceID ? "This device" : nil
     }
 }

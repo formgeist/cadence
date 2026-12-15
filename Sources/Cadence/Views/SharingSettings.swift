@@ -38,7 +38,8 @@ struct SharingSettings: View {
             SettingsRow(
                 "Share library on this network",
                 caption: "Let your paired iPhone and iPad browse and play this library over "
-                    + "the local network. They can read it and cannot change it. "
+                    + "the local network. A device can change playlists, likes, memories "
+                    + "and catalogs only if you allow it below. "
                     + "When this is off, nothing is listening."
             ) {
                 Toggle("", isOn: Binding(get: { sharing.isEnabled },
@@ -165,13 +166,13 @@ struct SharingSettings: View {
                     .font(Tokens.Typography.sans(13, .semibold))
                     .foregroundStyle(Tokens.Palette.textPrimary)
                 ForEach(sharing.devices) { device in
-                    deviceRow(device)
+                    deviceRow(device, sharing)
                 }
             }
         }
     }
 
-    private func deviceRow(_ device: SharedDevice) -> some View {
+    private func deviceRow(_ device: SharedDevice, _ sharing: SharingController) -> some View {
         HStack(spacing: Tokens.Space.m) {
             VStack(alignment: .leading, spacing: Tokens.Space.xxs) {
                 Text(device.name)
@@ -184,6 +185,17 @@ struct SharingSettings: View {
                     .lineLimit(1)
             }
             Spacer(minLength: Tokens.Space.m)
+            Toggle(isOn: Binding(get: { device.canEdit },
+                                 set: { allowed in Task { await sharing.setCanEdit(allowed, for: device) } })) {
+                Text("Can edit")
+                    .font(Tokens.Typography.captionSmall)
+                    .foregroundStyle(Tokens.Palette.textSecondary)
+            }
+            .toggleStyle(.switch)
+            .controlSize(.mini)
+            .tint(Tokens.Palette.accent)
+            .help("Let this device change playlists, likes, memories and catalogs")
+            .accessibilityLabel("\(device.name) can edit")
             Button {
                 pendingRemoval = device
             } label: {
