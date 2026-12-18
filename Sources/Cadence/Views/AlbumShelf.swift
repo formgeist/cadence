@@ -26,7 +26,7 @@ struct AlbumShelf: View {
             spine: { album in
                 RecordSpine(title: album.title,
                             subtitle: album.albumArtist,
-                            footer: album.year.map(String.init),
+                            detail: album.year.map(String.init),
                             color: loader.bloomColors(for: album.artworkID)?.0)
             },
             section: section,

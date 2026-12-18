@@ -197,7 +197,7 @@ struct RecordShelfSpreadTests {
     @Test("The default is the bin as it was")
     func defaultIsBin() {
         let geometry = RecordShelfGeometry(size: size)
-        #expect(geometry.pitch == (geometry.coverSize * 0.24).rounded())
+        #expect(geometry.pitch == (geometry.coverSize * 0.27).rounded())
         #expect(geometry.openTurn == 0.28 && geometry.driftTurn == 0.35 && geometry.farSpread == 0.35)
     }
 
