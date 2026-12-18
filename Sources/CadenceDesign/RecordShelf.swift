@@ -54,8 +54,12 @@ public struct RecordShelfGeometry: Equatable, Sendable {
         // Never nothing: a view is laid out at zero size for a moment, as
         // while the screen turns, and every place on the shelf divides by
         // the pitch.
-        coverSize = max(min(size.height * 0.66, size.width * coverShare, 420), 16)
-        thickness = max((coverSize * 0.075).rounded(), 1)
+        // As tall as the shelf allows, less room under it for the section
+        // strip and over it for an opened cover standing a little proud.
+        let tallest = min(size.height * 0.8, size.height - 120)
+        coverSize = max(min(tallest, size.width * coverShare, 420), 16)
+        // Thick enough for an artist and title to read at a glance.
+        thickness = max((coverSize * 0.09).rounded(), 1)
         let fan = Self.fan(self.spread)
         pitch = max((coverSize * fan.pitch).rounded(), 1)
         radius = max(size.width * 0.52, coverSize * 1.5)
@@ -81,6 +85,11 @@ public struct RecordShelfGeometry: Equatable, Sendable {
     public var wide: Double {
         min(max((spread - Self.defaultSpread) / (1 - Self.defaultSpread), 0), 1)
     }
+
+    /// Whether the record in the middle lies all the way flat to you, as
+    /// it does once the shelf is fanned some way past the bin: where its
+    /// Play button and caption show in full.
+    public var middleLiesFlat: Bool { wide >= 0.4 }
 
     /// How far round from flat the records fanned all the way turn, per
     /// radian round the drum.
@@ -116,8 +125,12 @@ public struct RecordShelfGeometry: Equatable, Sendable {
         // In between, the records beside it stand deeper and come forward
         // further, and the one in the middle further still.
         let middle = middleness(at: angle)
+        // Where an opened cover would stand further back than usual, to
+        // keep within the shelf's width, the whole fanned row goes back
+        // with it, so the one in the middle stays the largest.
+        let back = (coverSize * 0.12 - openDepth) * CGFloat(wide)
         return coverSize * CGFloat(cos(turn) * wide * (1 - middle)
-                                   + (0.12 + 2 * wide * (1 - wide)) * middle)
+                                   + (0.12 + 2 * wide * (1 - wide)) * middle) - back
     }
 
     /// The shelf at `spread`, from three settings: spines only, the bin,
@@ -126,8 +139,8 @@ public struct RecordShelfGeometry: Equatable, Sendable {
         -> (pitch: CGFloat, openTurn: Double, driftTurn: Double, farSpread: CGFloat) {
         typealias Fan = (pitch: Double, openTurn: Double, driftTurn: Double, farSpread: Double)
         // Spines only: a spine and a hair, none turned.
-        let spines: Fan = (0.105, 0, 0, 0.35)
-        let bin: Fan = (0.24, 0.28, 0.35, 0.35)
+        let spines: Fan = (0.12, 0, 0, 0.35)
+        let bin: Fan = (0.27, 0.28, 0.35, 0.35)
         // Fanned wide the records turn about their covers' middles, not
         // their spines (see `wide`): a cover and a little apart, so they
         // lie side by side, none behind the next.
@@ -144,6 +157,31 @@ public struct RecordShelfGeometry: Equatable, Sendable {
     public var revealMargin: CGFloat { coverSize * 0.05 }
     /// How far an opened cover tips toward the pointer at its edge.
     public var tiltAngle: Double = 0.14
+    /// The most of the shelf's width an opened cover takes.
+    public var openShare: CGFloat { 0.84 }
+
+    /// Room under an open cover for its caption: title, artist and year.
+    public static let captionRoom: CGFloat = 82
+
+    /// How far down the shelf the records' middle stands: halfway, or
+    /// higher where an open cover would leave too little room under it
+    /// for the caption, though never so high the cover meets the top.
+    public var horizon: CGFloat {
+        let middle = size.height / 2
+        let opened = coverSize * eyeDistance / max(eyeDistance - openDepth, 1) / 2
+        let short = Self.captionRoom - (middle - opened)
+        return middle - min(max(short, 0), max(middle - opened - 8, 0))
+    }
+
+    /// How far in front of the screen plane an opened cover stands: a
+    /// little, so it draws a little larger than the records in the bin,
+    /// but behind it where a record already as wide as the shelf allows
+    /// would otherwise open wider than `openShare` of it.
+    public var openDepth: CGFloat {
+        let widest = size.width * openShare
+        guard coverSize > 0, widest > 0 else { return 0 }
+        return min(coverSize * 0.12, eyeDistance * (1 - coverSize / widest))
+    }
 
     /// Where one record stands and how it is turned. `reveal` runs from 0,
     /// standing in the bin, to 1, pulled out to the front and turned to
@@ -182,7 +220,7 @@ public struct RecordShelfGeometry: Equatable, Sendable {
         let flatCentre = spineX - side * coverSize / 2
         // Opened, the cover stands a little in front of the screen plane and
         // so draws a little larger; measure the reach at that scale.
-        let front = eyeDistance / (eyeDistance - coverSize * 0.12)
+        let front = eyeDistance / (eyeDistance - openDepth)
         let reach = max((size.width / 2 - revealMargin) / front - coverSize / 2, 0)
         let wanted = min(max(spineX, -reach), reach)
         let restingSlide = restingSlide(turn: resting, angle: angle)
@@ -191,7 +229,7 @@ public struct RecordShelfGeometry: Equatable, Sendable {
                     turn: resting + (flat - resting) * reveal,
                     // To the same depth wherever it stood, a little in front
                     // of the drum, so every opened cover is the same size.
-                    pull: restingPull * (1 - r) + (-spineZ + coverSize * 0.12) * r,
+                    pull: restingPull * (1 - r) + (-spineZ + openDepth) * r,
                     lift: coverSize * 0.03 * r,
                     slide: restingSlide * (1 - r) + (wanted - flatCentre) * r,
                     yaw: Double(tilt.x) * tiltAngle * reveal,
@@ -329,7 +367,7 @@ public struct RecordShelfGeometry: Equatable, Sendable {
         }
         let scale = eyeDistance / (eyeDistance - z)
         return CGPoint(x: size.width / 2 + x * scale,
-                       y: size.height / 2 - (y + pose.lift) * scale)
+                       y: horizon - (y + pose.lift) * scale)
     }
 
     /// The four screen corners of a record's spine: top-left, top-right,
@@ -451,15 +489,16 @@ public enum RecordShelfDefaults {
 public struct RecordSpine: Equatable, Sendable {
     public var title: String
     public var subtitle: String
-    /// The small print at the foot of the spine: a catalog number, a year.
-    public var footer: String?
     public var color: Color?
+    /// Under the artist in the caption of an open record, not on the
+    /// spine: a year.
+    public var detail: String?
 
-    public init(title: String, subtitle: String, footer: String? = nil, color: Color? = nil) {
+    public init(title: String, subtitle: String, detail: String? = nil, color: Color? = nil) {
         self.title = title
         self.subtitle = subtitle
-        self.footer = footer
         self.color = color
+        self.detail = detail
     }
 }
 
@@ -537,6 +576,9 @@ public struct RecordShelf<Item: Identifiable, Cover: View>: View {
     @State private var scrollPosition = ScrollPosition()
     /// The run the section strip stood at when a drag on it began.
     @State private var stripStart: Int?
+    /// The shelf has stood still a moment: fanned wide, the record in the
+    /// middle then shows its Play button.
+    @State private var atRest = true
     @FocusState private var isFocused: Bool
 
     public init(items: [Item],
@@ -785,6 +827,33 @@ public struct RecordShelf<Item: Identifiable, Cover: View>: View {
         }
     }
 
+    /// Marks the shelf moving at once, or still once it has kept still a
+    /// moment, so a flick passing through does not flash the Play button.
+    private func settle(_ still: Bool) {
+        live.restGeneration &+= 1
+        guard still else {
+            live.atRest = false
+            if atRest { withAnimation(.easeOut(duration: 0.12)) { atRest = false } }
+            return
+        }
+        let generation = live.restGeneration
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(120))
+            guard live.restGeneration == generation else { return }
+            live.atRest = true
+            withAnimation(.easeIn(duration: 0.25)) { atRest = true }
+        }
+    }
+
+    /// Scrolls record `index` to the middle, leaving it open on the way.
+    private func center(_ index: Int, _ geometry: RecordShelfGeometry) {
+        guard abs(CGFloat(index) * geometry.pitch - live.value) > 0.5 else { return }
+        live.centering = index
+        withAnimation(reduceMotion ? nil : .snappy(duration: 0.22)) {
+            scrollPosition.scrollTo(x: CGFloat(index) * geometry.pitch - live.leadingInset)
+        }
+    }
+
     /// The clock hovers run on: the tour's while one plays, else real time.
     private func now() -> Double { tourTime ?? Date().timeIntervalSinceReferenceDate }
 
@@ -820,9 +889,21 @@ public struct RecordShelf<Item: Identifiable, Cover: View>: View {
                         return
                     }
                 }
+                // Fanned wide and still, the middle record's own Play button.
+                if let play, live.atRest, live.motion.goal == nil, geometry.middleLiesFlat, !items.isEmpty {
+                    let middle = geometry.centeredIndex(at: live.value, count: items.count)
+                    let pose = geometry.pose(angle: geometry.angle(of: middle, offset: live.value))
+                    if geometry.playButton(on: geometry.cover(pose)).insetBy(dx: -8, dy: -8).contains(location) {
+                        play(items[middle])
+                        return
+                    }
+                }
                 let index = index(at: location, geometry)
                 if revealsOnTap && index != live.motion.goal {
                     hover(index)
+                    // And brought to the middle, so it is plain which
+                    // record is open: the scroll there keeps it open.
+                    if let index { center(index, geometry) }
                 } else if let index {
                     open(items[index])
                 }
@@ -844,11 +925,24 @@ public struct RecordShelf<Item: Identifiable, Cover: View>: View {
         .scrollDisabled(scrollLocked)
         .onScrollPhaseChange { _, phase in
             switch phase {
-            case .tracking: live.touched = (live.value, Date())
-            case .interacting: break
+            case .tracking:
+                settle(false)
+                live.touched = (live.value, Date())
+                // A finger on the shelf takes over from a tap's centring.
+                live.centering = nil
+            case .animating:
+                settle(false)
+                live.touched = nil
+            case .idle:
+                live.touched = nil
+                live.centering = nil
+                settle(true)
+            case .interacting: settle(false)
             // A flick that has let go is no pinch: a pinch right after it
             // starts from wherever the shelf has got to.
-            default: live.touched = nil
+            default:
+                settle(false)
+                live.touched = nil
             }
         }
         .onScrollGeometryChange(for: CGFloat.self) { scroll in
@@ -861,8 +955,9 @@ public struct RecordShelf<Item: Identifiable, Cover: View>: View {
             offset = new
             live.value = new
             // A scroll moves the record out from under a still pointer; the
-            // next move of the pointer picks up whatever is there now.
-            hover(nil)
+            // next move of the pointer picks up whatever is there now. Not
+            // the scroll that brings a tapped record to the middle.
+            if live.centering == nil { hover(nil) }
         }
     }
 
@@ -932,7 +1027,7 @@ public struct RecordShelf<Item: Identifiable, Cover: View>: View {
         guard !items.isEmpty else { return }
         let next = min(max(geometry.centeredIndex(at: offset, count: items.count) + delta, 0),
                        items.count - 1)
-        withAnimation(reduceMotion ? nil : .smooth(duration: 0.3)) {
+        withAnimation(reduceMotion ? nil : .snappy(duration: 0.22)) {
             scroller.scrollTo(next, anchor: .center)
         }
     }
@@ -1048,7 +1143,9 @@ public struct RecordShelf<Item: Identifiable, Cover: View>: View {
             .sensoryFeedback(.selection, trigger: current)
             .position(x: geometry.size.width / 2,
                       y: max(edge.bottomLeft.y, edge.bottomRight.y) + 36)
-            .opacity(1 - geometry.wide)
+            // Stepped aside for the open record's name.
+            .opacity(motion.goal == nil ? 1 - geometry.wide : 0)
+            .animation(.easeOut(duration: 0.2), value: motion.goal == nil)
             .allowsHitTesting(geometry.wide < 0.5)
             .accessibilityHidden(true)
         }
@@ -1085,17 +1182,41 @@ public struct RecordShelf<Item: Identifiable, Cover: View>: View {
                         .zIndex(index == layout.opened && layout.swing > 0 ? 100 : -abs(resting))
                 }
             }
+            // An open record is named under its cover, in place of the
+            // section strip, which steps aside while it is open.
+            if let opened = layout.opened, items.indices.contains(opened), layout.swing > 0 {
+                let (angle, reveal, fold) = layout.target(opened, geometry, offset: offset)
+                let face = geometry.cover(geometry.pose(angle: angle, reveal: reveal, fold: fold))
+                caption(spine(items[opened]))
+                    .frame(width: max(face.maxX - face.minX, 0), height: Self.captionHeight, alignment: .top)
+                    .position(x: (face.minX + face.maxX) / 2,
+                              y: max(face.bottomLeft.y, face.bottomRight.y) + 12 + Self.captionHeight / 2)
+                    .opacity(layout.swing)
+                    .zIndex(10)
+            }
             // Fanned wide the spines are out of sight, so the record in the
-            // middle is named under it instead.
-            if geometry.wide > 0, !items.isEmpty {
+            // middle is named under it instead, unless one is open.
+            if geometry.wide > 0, !items.isEmpty, layout.opened == nil {
                 let middle = geometry.centeredIndex(at: offset, count: items.count)
                 let face = geometry.cover(angle: 0)
                 caption(spine(items[middle]))
-                    .frame(width: max(face.topRight.x - face.topLeft.x, 0) + geometry.pitch * 0.5)
+                    .frame(width: max(face.topRight.x - face.topLeft.x, 0) + geometry.pitch * 0.5,
+                           height: Self.captionHeight, alignment: .top)
                     .position(x: geometry.size.width / 2,
-                              y: max(face.bottomLeft.y, face.bottomRight.y) + 36)
-                    .opacity(geometry.wide)
+                              y: max(face.bottomLeft.y, face.bottomRight.y) + 12 + Self.captionHeight / 2)
+                    .opacity(min(geometry.wide / 0.4, 1))
                     .zIndex(10)
+            }
+            // Fanned wide, the cover in the middle lies flat to you: once
+            // the shelf stands still, its Play button comes in.
+            if play != nil, layout.opened == nil, atRest, geometry.middleLiesFlat, !items.isEmpty {
+                let middle = geometry.centeredIndex(at: offset, count: items.count)
+                let rect = geometry.playButton(
+                    on: geometry.cover(geometry.pose(angle: geometry.angle(of: middle, offset: offset))))
+                playButton(size: rect.width)
+                    .position(x: rect.midX, y: rect.midY)
+                    .transition(.opacity)
+                    .zIndex(200)
             }
             if play != nil, let opened = layout.opened, items.indices.contains(opened) {
                 let (angle, reveal, fold) = layout.target(opened, geometry, offset: offset)
@@ -1125,6 +1246,9 @@ public struct RecordShelf<Item: Identifiable, Cover: View>: View {
 
 
     /// Artist and title, for the record in the middle when fanned wide.
+    /// Room for the caption's three lines under a cover.
+    private static var captionHeight: CGFloat { RecordShelfGeometry.captionRoom - 12 }
+
     private func caption(_ spine: RecordSpine) -> some View {
         VStack(spacing: 3) {
             Text(spine.title)
@@ -1133,6 +1257,11 @@ public struct RecordShelf<Item: Identifiable, Cover: View>: View {
             Text(spine.subtitle)
                 .font(.system(size: 15))
                 .foregroundStyle(.white.opacity(0.6))
+            if let detail = spine.detail {
+                Text(detail)
+                    .font(.system(size: 13, design: .monospaced))
+                    .foregroundStyle(.white.opacity(0.4))
+            }
         }
         .lineLimit(1)
         .multilineTextAlignment(.center)
@@ -1186,8 +1315,12 @@ private struct RecordFace<Cover: View>: View, @preconcurrency Animatable {
                     .shadow(color: .black.opacity(0.6 * reveal), radius: 24 * reveal, y: 12 * reveal)
             }
 
+            // Opened, or lying flat when fanned wide, the spine stands
+            // almost edge on beside the cover, its names squeezed past
+            // reading: shaded down to a plain dark edge, the sleeve's
+            // thickness.
             SpineFace(spine: spine, size: spineSize)
-                .overlay(Color.black.opacity(0.35 * turn))
+                .overlay(Color.black.opacity(max(0.35 * turn, reveal, pow(turn, 8))))
                 .projectionEffect(geometry.spine(pose).transform(from: spineSize))
         }
         .opacity(max(fade, reveal))
@@ -1217,7 +1350,7 @@ struct HoverMotion: Equatable {
     /// How far open `current` was at `start`: 0 shut, 1 open.
     var progress = 0.0
     var start = 0.0
-    var openTime = 0.5
+    var openTime = 0.38
     var closeTime = 0.25
 
     func state(at time: Double) -> (index: Int?, progress: Double) {
@@ -1250,7 +1383,7 @@ struct HoverMotion: Equatable {
         progress = current == nil ? 0 : progress0
         goal = index
         start = time
-        (openTime, closeTime) = quick ? (0.001, 0.001) : (0.5, 0.25)
+        (openTime, closeTime) = quick ? (0.001, 0.001) : (0.38, 0.2)
     }
 }
 
@@ -1366,6 +1499,12 @@ private final class LiveOffset {
     var motion = HoverMotion()
     var geometry: RecordShelfGeometry?
     var pinching = false
+    /// The record a tap is bringing to the middle, while it scrolls there.
+    var centering: Int?
+    /// `atRest`, for the scroll view's handlers, and a count that drops a
+    /// wait for stillness the shelf moved during.
+    var atRest = true
+    var restGeneration = 0
     /// Where the shelf stood when a finger came down on it, and when;
     /// kept only while that finger stays down.
     var touched: (value: CGFloat, time: Date)?
@@ -1400,21 +1539,19 @@ private struct SpineFace: View {
             LinearGradient(colors: [.white.opacity(0.08), .clear, .black.opacity(0.25)],
                            startPoint: .leading, endPoint: .trailing)
             // Laid out along the spine's length, then turned to run down it.
+            // Title then artist on one line; a long one cuts the artist
+            // short before the title.
             HStack(spacing: 0) {
-                Text(spine.subtitle).fontWeight(.bold).lineLimit(1).layoutPriority(1)
-                Text("  •  ")
-                Text(spine.title).lineLimit(1).truncationMode(.tail)
-                Spacer(minLength: 12)
-                if let footer = spine.footer {
-                    Text(footer)
-                        .font(.system(size: size.width * 0.4, design: .monospaced))
-                        .opacity(0.75)
-                        .lineLimit(1)
-                }
+                Text(spine.title).fontWeight(.bold).layoutPriority(1)
+                Text("  •  ").opacity(0.6)
+                Text(spine.subtitle).opacity(0.85)
             }
-            .font(.system(size: size.width * 0.48, weight: .medium))
+            .lineLimit(1)
+            .truncationMode(.tail)
+            .font(.system(size: size.width * 0.43, weight: .medium))
+            .frame(maxWidth: .infinity, alignment: .leading)
             .foregroundStyle(ink(on: base))
-            .padding(.horizontal, size.width * 0.5)
+            .padding(.horizontal, size.width * 0.35)
             .frame(width: size.height, height: size.width)
             .rotationEffect(.degrees(90))
         }
