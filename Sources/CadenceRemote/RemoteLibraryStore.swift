@@ -546,11 +546,7 @@ extension RemoteLibraryStore: LyricsStore {
         } catch RemoteError.newerServerNeeded {
             return nil
         }
-        guard let remote, !remote.line.isEmpty else { return nil }
-        return Lyrics(lines: remote.line.map {
-            Lyrics.Line(start: remote.synced ? $0.start.map { TimeInterval($0) / 1000 } : nil,
-                        text: $0.value)
-        })
+        return remote?.lyrics
     }
 }
 

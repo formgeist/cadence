@@ -1,4 +1,5 @@
 import Foundation
+import CadenceCore
 
 /// The library as the server describes it, decoded from the OpenSubsonic
 /// wire format.
@@ -375,4 +376,12 @@ public struct RemoteLyrics: Decodable, Sendable, Equatable {
 
     public var synced: Bool
     public var line: [Line]
+
+    /// The lyrics as the apps draw them, or nil for a list with no lines.
+    public var lyrics: Lyrics? {
+        guard !line.isEmpty else { return nil }
+        return Lyrics(lines: line.map {
+            Lyrics.Line(start: synced ? $0.start.map { TimeInterval($0) / 1000 } : nil, text: $0.value)
+        })
+    }
 }
