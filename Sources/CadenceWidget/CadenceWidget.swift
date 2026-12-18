@@ -11,6 +11,35 @@ import WidgetKit
 struct CadenceWidgets: WidgetBundle {
     var body: some Widget {
         NowPlayingWidget()
+        MemoryWidget()
+    }
+}
+
+/// A memory on the desktop, over the cover of the album it belongs to. The
+/// app hands over a handful (`MemoryWidgetPublisher`) and the widget turns to
+/// the next every few hours. A click opens the app.
+struct MemoryWidget: Widget {
+    var body: some WidgetConfiguration {
+        StaticConfiguration(kind: CadenceWidgetKind.memory, provider: MemoryProvider()) { entry in
+            MemoryWidgetView(entry: entry)
+        }
+        .configurationDisplayName("Memory")
+        .description("A note you kept on a song or a record, with its cover.")
+        .supportedFamilies([.systemSmall, .systemMedium, .systemLarge])
+        .contentMarginsDisabled()
+    }
+}
+
+struct MemoryProvider: TimelineProvider {
+    func placeholder(in context: Context) -> MemoryWidgetEntry { .preview }
+
+    func getSnapshot(in context: Context, completion: @escaping (MemoryWidgetEntry) -> Void) {
+        let first = MemoryWidgetEntry.timeline(from: MemoryWidgetStore()).first
+        completion(first?.card == nil ? .preview : first!)
+    }
+
+    func getTimeline(in context: Context, completion: @escaping (Timeline<MemoryWidgetEntry>) -> Void) {
+        completion(Timeline(entries: MemoryWidgetEntry.timeline(from: MemoryWidgetStore()), policy: .atEnd))
     }
 }
 

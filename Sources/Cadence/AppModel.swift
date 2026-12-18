@@ -530,6 +530,9 @@ final class AppModel {
         self.settings = settings
         self.artwork = artwork
         self.memoryStore = memoryStore
+        // Only a library of this Mac's own: a paired Mac's covers live on
+        // that Mac, and its notes are its own to put on its desktop.
+        self.memoryWidget = artwork.flatMap { MemoryWidgetPublisher(artwork: $0) }
         // "Recents" is the pre-Home name of the first tab.
         if let raw = settings.string(forKey: .tab),
            let restored = Tab(rawValue: raw == "Recents" ? Tab.home.rawValue : raw) {
@@ -1074,6 +1077,9 @@ final class AppModel {
     /// Where memories are kept — the library database in the app, memory in
     /// previews and tests.
     private let memoryStore: any MemoryStore
+    /// Hands memories to the desktop widget. Nil without an artwork store or
+    /// an App Group.
+    @ObservationIgnored private let memoryWidget: MemoryWidgetPublisher?
 
     /// Every memory, newest first.
     private(set) var memories: [Memory] = []
@@ -1270,6 +1276,19 @@ final class AppModel {
         if let reading = readingMemory {
             readingMemory = memories.first { $0.id == reading.id }
         }
+        publishMemoryWidget()
+    }
+
+    /// Hands the notes whose record is in the library to the Memory widget,
+    /// with the cover of the song or the record each is about.
+    private func publishMemoryWidget() {
+        guard let memoryWidget else { return }
+        memoryWidget.publish(showableMemories.map { memory in
+            let album = albumsByKey[memory.subject.albumKey]
+            return MemoryWidgetPublisher.Item(
+                memory: memory,
+                artworkID: track(for: memory.subject)?.artworkID ?? album?.artworkID)
+        })
     }
 
     // MARK: Playlists

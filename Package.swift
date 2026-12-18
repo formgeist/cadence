@@ -182,9 +182,9 @@ let package = Package(
             ]
         ),
 
-        // The now-playing widget's views, the snapshot the app shares with it
-        // and the store in the App Group container. The Mac's widget extension
-        // and the iOS one both draw with it.
+        // The widgets' views (Now Playing, Memory), what the app shares with
+        // them and the stores in the App Group container. The Mac's widget
+        // extension and the iOS one both draw with it.
         .target(name: "CadenceWidgetKit", dependencies: ["CadenceDesign"]),
 
         // The Mac's widget extension, packed into Cadence.app as an .appex
