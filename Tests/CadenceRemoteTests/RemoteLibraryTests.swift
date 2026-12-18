@@ -589,6 +589,32 @@ struct RemoteDownloadsTests {
         #expect(kept.cover(id: "../escape") == nil)
     }
 
+    @Test("A downloaded album's history is kept, and goes with the album")
+    func histories() throws {
+        let (_, kept, root) = folders("keep-histories")
+        defer { try? FileManager.default.removeItem(at: root) }
+        try kept.save(album: RemoteAlbum(id: "al-one", name: "One", songCount: 0, duration: 0))
+        try kept.save(album: RemoteAlbum(id: "al-two", name: "Two", songCount: 0, duration: 0))
+        let one = RemoteAlbumHistory(albumId: "al-one", text: "## Overview\n\nOne.", changed: "2026-12-18T09:00:00Z")
+        try kept.save(history: one)
+        try kept.save(history: RemoteAlbumHistory(albumId: "al-two", text: "Two.", changed: "2026-12-18T09:00:00Z"))
+        #expect(kept.history(albumID: "al-one") == one)
+        #expect(kept.history(albumID: "al-three") == nil)
+        #expect(kept.history(albumID: "../escape") == nil)
+
+        kept.removeAlbum(id: "al-one")
+        #expect(kept.history(albumID: "al-one") == nil)
+        #expect(kept.history(albumID: "al-two") != nil)
+
+        kept.removeHistory(albumID: "al-two")
+        #expect(kept.history(albumID: "al-two") == nil)
+
+        // Pruning drops a history whose album is no longer downloaded.
+        try kept.save(history: one)
+        kept.prune()
+        #expect(kept.history(albumID: "al-one") == nil)
+    }
+
     @Test("A cover goes with the last album or playlist that uses it")
     func coverRemoval() throws {
         let (_, kept, root) = folders("keep-cover-removal")

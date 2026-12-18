@@ -29,8 +29,9 @@ import Foundation
 /// the Mac away, for albums never opened offline, and the metadata cache can
 /// be emptied. So the albums and playlists the listener downloaded are
 /// stored here as well, with their songs, in `albums/` and `playlists/`, and
-/// their covers in `covers/`. Removing an album removes only the songs no
-/// other kept album or playlist lists.
+/// their covers in `covers/`. A downloaded album's history, when it has one,
+/// is in `histories/` under the album's id. Removing an album removes only
+/// the songs no other kept album or playlist lists, and its history.
 public struct RemoteDownloads: Sendable {
 
     public let directory: URL
@@ -110,6 +111,7 @@ public struct RemoteDownloads: Sendable {
         guard let file = record(Self.albums, id: id) else { return }
         let album: RemoteAlbum? = read(file)
         try? FileManager.default.removeItem(at: file)
+        removeHistory(albumID: id)
         removeUnused(songs: (album?.song ?? []).map(\.id), cover: album?.coverArt)
     }
 
@@ -139,7 +141,34 @@ public struct RemoteDownloads: Sendable {
         for file in kept where !covers.contains(file.deletingPathExtension().lastPathComponent) {
             try? FileManager.default.removeItem(at: file)
         }
+        let albumIDs = Set(albums().map(\.id))
+        let historyFolder = directory.appendingPathComponent(Self.histories, isDirectory: true)
+        let histories = (try? FileManager.default.contentsOfDirectory(
+            at: historyFolder, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])) ?? []
+        for file in histories where !albumIDs.contains(file.deletingPathExtension().lastPathComponent) {
+            try? FileManager.default.removeItem(at: file)
+        }
         return orphans
+    }
+
+    // MARK: - Histories
+
+    /// Keeps a downloaded album's history, replacing an earlier copy, so it
+    /// reads with the Mac away. Stored under `history.albumId`.
+    public func save(history: RemoteAlbumHistory) throws {
+        try write(history, to: record(Self.histories, id: history.albumId))
+    }
+
+    /// The kept history of an album, or nil when there is none.
+    public func history(albumID: String) -> RemoteAlbumHistory? {
+        record(Self.histories, id: albumID).flatMap(read)
+    }
+
+    /// Forgets an album's kept history: the album has none on the Mac any
+    /// more, or it is no longer downloaded.
+    public func removeHistory(albumID: String) {
+        guard let file = record(Self.histories, id: albumID) else { return }
+        try? FileManager.default.removeItem(at: file)
     }
 
     // MARK: - Covers
@@ -223,6 +252,7 @@ public struct RemoteDownloads: Sendable {
 
     private static let albums = "albums"
     private static let playlists = "playlists"
+    private static let histories = "histories"
 
     /// The file for an album or playlist record, or nil for an id that could
     /// not be one the server issued and so must never become a file name.
