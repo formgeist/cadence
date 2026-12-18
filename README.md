@@ -99,15 +99,23 @@ Two things worth knowing:
   playback rate and the last known position, and republishing every tick makes
   the Control Center scrubber stutter.
 
-### Cadence's own desktop widget
+### Cadence's own desktop widgets
 
-`CadenceWidget` is a WidgetKit extension in small, medium and large: the cover,
+`CadenceWidget` is a WidgetKit extension with two widgets, each in small,
+medium and large. Now Playing shows the cover,
 the track, live progress, and play/pause, previous and next. Its views and the
 data it shares with the app are in `CadenceWidgetKit`, which the iOS app's
 widget uses too. `WidgetPublisher` writes what is playing to an App Group
 folder whenever the track, play state or position changes, and acts on the
 widget's buttons, which reach it as distributed notifications. A button
 pressed while Cadence is not running launches it to carry the press out.
+
+Memory shows one of your memories over the cover of the record it belongs to,
+turning to the next every three hours. Whenever the app reads its memories or
+one changes, `MemoryWidgetPublisher` hands the widget up to 12 of them, picked
+at random from those whose record is in the library, with their covers, in a
+`Memories` folder beside Now Playing's. A Mac showing another Mac's library
+leaves the widget as it was.
 
 ### When the output device goes away
 
