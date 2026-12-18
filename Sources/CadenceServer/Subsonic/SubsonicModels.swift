@@ -460,3 +460,36 @@ enum MediaType {
         }
     }
 }
+
+// MARK: - Lyrics
+
+/// OpenSubsonic's `lyricsList`, from `getLyricsBySongId`.
+struct LyricsList: Encodable, Sendable {
+    var structuredLyrics: [StructuredLyrics]
+}
+
+/// One set of lyrics for a song. Cadence has at most one: the sidecar beside
+/// the file.
+struct StructuredLyrics: Encodable, Sendable {
+    struct Line: Encodable, Sendable {
+        /// Milliseconds from the start of the song. Absent in unsynced lyrics.
+        var start: Int?
+        var value: String
+    }
+
+    /// ISO 639 code, or `xxx` when unknown. A sidecar does not say.
+    var lang = "xxx"
+    var synced: Bool
+    var displayArtist: String
+    var displayTitle: String
+    var line: [Line]
+
+    init(_ lyrics: Lyrics, for track: Track) {
+        synced = lyrics.isSynced
+        displayArtist = track.artist
+        displayTitle = track.title
+        line = lyrics.lines.map {
+            Line(start: $0.start.map { Int(($0 * 1000).rounded()) }, value: $0.text)
+        }
+    }
+}

@@ -217,6 +217,16 @@ public final class RemoteLibraryClient: Sendable {
         }
     }
 
+    /// The lyrics kept beside the song's file, or nil for a song without any.
+    /// Throws `.newerServerNeeded` from a Mac too old to share lyrics. Not
+    /// cached: a song's words are read as it plays.
+    public func lyrics(songID: String) async throws -> RemoteLyrics? {
+        try await Self.needingNewerServer {
+            try await payload("getLyricsBySongId", "lyricsList", [.init(name: "id", value: songID)],
+                              as: LyricsListPayload.self, cacheable: false).structuredLyrics?.first
+        }
+    }
+
     // MARK: - Edits
 
     /// Sends edits to the Mac, at most 100, and returns its answer to each,

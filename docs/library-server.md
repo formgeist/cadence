@@ -20,7 +20,7 @@ uses, is described under [The client](#the-client).
 | Self-signed certificate, keychain identity, TLS 1.3 listener, Bonjour |
 | Sharing in Preferences: switch, QR code, paired devices, title-bar indicator |
 | `ping`, `getOpenSubsonicExtensions` |
-| `getMusicFolders`, `getArtists`, `getArtist`, `getAlbum`, `getAlbumList2`, `getSong`, `search3` |
+| `getMusicFolders`, `getArtists`, `getArtist`, `getAlbum`, `getAlbumList2`, `getSong`, `getLyricsBySongId`, `search3` |
 | `stream`, `download`, `getCoverArt` |
 | `getPlaylists`, `getPlaylist`, `getStarred2` |
 | Debug-only loopback listener, `make serve` |
@@ -622,6 +622,29 @@ memory outlives the file it was written beside; `albumId` may name an album
 that has left the library, and `getAlbum` then answers "Not found." Memories
 move `libraryRevision` (migration v21), so a device sees a new one when it
 next reloads.
+
+**Lyrics are OpenSubsonic's `getLyricsBySongId?id=tr-…`,** advertised as
+`songLyrics`, so other clients get them too. This is the one standard
+extension among Cadence's own, and it is why the endpoint has no `Cadence`
+in its name. Lyrics are a sidecar the user keeps beside the audio: `<track>.lrc`
+(time-synced) or `<track>.txt` (plain), named as the audio file is with the
+extension swapped. Nothing in Cadence fetches them; the personal skill
+`lyrics-sidecar` writes them, and the apps only read what is there. The scanner
+looks on every scan, not only a forced one, and keeps the text in `trackLyrics`
+(migration v23), keyed by the audio file's URL with a size-and-mtime
+fingerprint of the sidecar, as `folderArtistImage` is. `.lrc` wins over `.txt`
+when both exist. Files over 64 KB, or not UTF-8, are skipped.
+The server parses the file (`Lyrics`: `[mm:ss.xx]` stamps, several stamps per
+line, `[offset:]`, enhanced-LRC word stamps dropped, untimed lines in a synced
+file dropped) and answers `lyricsList.structuredLyrics`, one entry with
+`synced`, `lang` `xxx` (a sidecar does not say), `displayArtist`,
+`displayTitle` and `line`s of `start` (milliseconds, absent when unsynced) and
+`value` (empty for a gap). A song with no lyrics, or an id naming no song,
+answers an empty `structuredLyrics`, as the extension specifies; the client
+reads that as none. An older Mac answers "Unknown endpoint.", which the client
+turns into `.newerServerNeeded`, and the store into none. Lyrics move
+`libraryRevision`. Not cached on the client: a song's words are read as it
+plays, so a paired device offline shows none.
 
 ## Edits from paired devices
 

@@ -381,6 +381,12 @@ enum Snapshot {
             container.model.tab = .albums
         },
 
+        // The playing song's lyrics where the queue would be, a line in.
+        Shot(name: "12a-now-playing-lyrics", size: CGSize(width: 1_280, height: 1_300)) { container in
+            container.model.tab = .albums
+            container.model.showsLyrics = true
+        },
+
         // The smallest window with a long sidebar and a track playing. Twenty
         // playlists are taller than the window: the list has to scroll, not
         // push the title bar and the Home row off the top.

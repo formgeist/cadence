@@ -432,6 +432,33 @@ public enum Migrations {
             try db.create(index: "appliedEdit_on_appliedAt", on: "appliedEdit", columns: ["appliedAt"])
         }
 
+        // Lyrics: the `.lrc` or `.txt` the scanner found beside a song's audio
+        // file, kept as text so the player and paired devices read it without
+        // touching the disk. Keyed by the audio file's URL, as
+        // `folderArtistImage` is keyed by its path, and for the same reasons:
+        // a scan replaces only the rows under the root it scanned, and
+        // `fingerprint` (size and mtime of the sidecar) spares an idle rescan
+        // from re-reading it. Not a foreign key: the row outlives a track
+        // that is re-imported at the same path.
+        // Shared (`getLyricsBySongId`), so it moves the revision.
+        migrator.registerMigration("v23-track-lyrics") { db in
+            try db.create(table: "trackLyrics") { t in
+                t.primaryKey("trackURL", .text)
+                t.column("kind", .text).notNull()
+                t.column("text", .text).notNull()
+                t.column("fingerprint", .text).notNull()
+            }
+            for event in ["INSERT", "UPDATE", "DELETE"] {
+                try db.execute(sql: """
+                    CREATE TRIGGER trackLyrics_\(event.lowercased())_revision
+                    AFTER \(event) ON trackLyrics
+                    BEGIN
+                        UPDATE libraryRevision SET value = value + 1 WHERE id = 1;
+                    END
+                    """)
+            }
+        }
+
         return migrator
     }
 

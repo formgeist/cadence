@@ -122,6 +122,22 @@ struct LibraryEndpoints: Sendable {
         return SongItem(track)
     }
 
+    // MARK: - getLyricsBySongId
+
+    /// OpenSubsonic's `songLyrics`. A song with no lyrics, and an id that
+    /// names no song, both answer an empty list, as the extension specifies:
+    /// either way there is nothing to show. The id is only looked up, never
+    /// used as a path.
+    func lyrics(_ request: HTTPRequest) async throws -> LyricsList {
+        let id = try Self.required("id", in: request)
+        guard let trackID = WireID.track(from: id),
+              let track = try await library.track(withID: trackID),
+              let lyrics = try await library.lyrics(for: trackID) else {
+            return LyricsList(structuredLyrics: [])
+        }
+        return LyricsList(structuredLyrics: [StructuredLyrics(lyrics, for: track)])
+    }
+
     // MARK: - getAlbumList2
 
     func albumList(_ request: HTTPRequest) async throws -> AlbumList {
