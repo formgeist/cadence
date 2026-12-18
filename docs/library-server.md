@@ -646,6 +646,22 @@ turns into `.newerServerNeeded`, and the store into none. Lyrics move
 `libraryRevision`. Not cached on the client: a song's words are read as it
 plays, so a paired device offline shows none.
 
+**Album histories are `getCadenceAlbumHistory?id=al-…`,** advertised as
+`cadenceAlbumHistory`. A history is a `history.md` the user keeps in an
+album's folder, or in the folder above when the audio sits in disc folders
+(`CD1`, `Disc 2`). The scanner reads it on every scan, not only a forced one,
+and keeps the text in `albumHistory` (migration v24), keyed by the file's
+path with a size-and-mtime fingerprint, as `folderArtistImage` is. A file
+goes to the album holding more than half the tracks it covers, so one in a
+folder of mixed records goes to nobody. Files over 256 KB, or not UTF-8, are
+skipped. The answer is `albumId`, `text` (the file as written, front matter
+and all: the client parses it) and `changed`. An album without a history
+answers "Not found.", as an album not in the library does; the client reads
+both as no history. `getAlbum` adds `cadenceHasHistory: true` when there is
+one, and leaves the field out otherwise, as a Mac too old to know does. The
+id is only looked up, never used as a path. Histories move
+`libraryRevision`, so an edited file reaches a device on its next reload.
+
 ## Edits from paired devices
 
 `POST /rest/applyCadenceEdits?apiKey=…`, advertised as `cadenceEdits`. The
@@ -963,7 +979,8 @@ is cached, as it is the library listing. Playlist folders come from
 are not sent, and they test data the listing doesn't carry (labels, the Mac's
 own playlist ids), so the client never works them out itself; the rules come
 too, for editing. A Mac too old to share catalogs shows none. Memories come
-from `getCadenceMemories`. Custom artist images and the library's size are
+from `getCadenceMemories`, and an album's history from
+`getCadenceAlbumHistory`, none from a Mac too old to share them. Custom artist images and the library's size are
 not part of the protocol and read as empty. Writes are edits, below; with no
 queue, or before the Mac has said it takes them, every write throws
 `RemoteError.readOnly` without asking the Mac.

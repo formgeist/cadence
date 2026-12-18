@@ -151,6 +151,37 @@ struct LibraryRevisionTests {
         }
     }
 
+    @Test("Album history changes move the revision: histories are shared with paired devices")
+    func albumHistories() async throws {
+        try await withStore { store in
+            let root = URL(fileURLWithPath: "/music")
+            let key = Album.Key(albumArtist: "Vera Lindqvist", title: "Sound of the Slow Hours",
+                                year: 2023)
+            var record = SQLiteLibraryStore.AlbumHistoryRecord(
+                path: URL(fileURLWithPath: "/music/Slow Hours/history.md"), album: key,
+                history: AlbumHistory(text: "Words.", updatedAt: Date(timeIntervalSince1970: 1)),
+                fingerprint: "6-1")
+            let created = try await moves(store) {
+                try await store.replaceAlbumHistories(under: root, with: [record])
+            }
+            #expect(created)
+            let unchanged = try await moves(store) {
+                try await store.replaceAlbumHistories(under: root, with: [record])
+            }
+            #expect(!unchanged)
+            record.history.text = "More words."
+            record.fingerprint = "11-2"
+            let changed = try await moves(store) {
+                try await store.replaceAlbumHistories(under: root, with: [record])
+            }
+            #expect(changed)
+            let deleted = try await moves(store) {
+                try await store.replaceAlbumHistories(under: root, with: [])
+            }
+            #expect(deleted)
+        }
+    }
+
     @Test("Recording a paired device's edit does not move the revision")
     func appliedEdits() async throws {
         try await withStore { store in

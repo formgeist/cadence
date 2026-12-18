@@ -26,6 +26,16 @@ struct AlbumDetailView: View {
 
     /// Where the header's Memories button scrolls to.
     private static let memoriesAnchor = "album-memories"
+    /// Where the header's History button scrolls to.
+    private static let historyAnchor = "album-history"
+
+    /// The `history.md` from the album's folder, read when the page opens.
+    @State private var history: AlbumHistory?
+
+    private var isHistoryExpanded: Binding<Bool> {
+        Binding(get: { model.expandedAlbumHistory == album.key },
+                set: { model.expandedAlbumHistory = $0 ? album.key : nil })
+    }
 
     var body: some View {
         ScrollViewReader { proxy in
@@ -36,6 +46,12 @@ struct AlbumDetailView: View {
                         .padding(.horizontal, Tokens.Space.albumInset)
                         .padding(.top, 22)
                         .padding(.bottom, otherAlbums.isEmpty ? 44 : 36)
+                    // The story first, then the listener's own notes about
+                    // it. The header's History button jumps here.
+                    if let history {
+                        AlbumHistorySection(history: history, isExpanded: isHistoryExpanded)
+                            .id(Self.historyAnchor)
+                    }
                     // Below the tracklist, where a long record can push them
                     // out of sight — the header's Memories button jumps here.
                     AlbumMemoriesSection(album: album)
@@ -47,6 +63,17 @@ struct AlbumDetailView: View {
         }
         .scrollContentBackground(.hidden)
         .background(Tokens.Palette.surface)
+        // Again for each album shown, and again when the library changes:
+        // a rescan may have found, changed or lost the file.
+        .task(id: HistoryLoad(album: album.key, revision: model.libraryGeneration)) {
+            let loaded = await model.albumHistory(for: album.key)
+            if loaded != history { history = loaded }
+        }
+    }
+
+    private struct HistoryLoad: Equatable {
+        var album: Album.Key
+        var revision: Int
     }
 
     // MARK: Header
@@ -93,6 +120,7 @@ struct AlbumDetailView: View {
                         PlaylistMenu.albumAdditions(model: model, playback: playback,
                                                     tracks: orderedTracks)
                     }
+                    historyButton(proxy)
                     memoryButton(proxy)
                 }
                 .padding(.top, 10)
@@ -109,6 +137,21 @@ struct AlbumDetailView: View {
         }
         .overlay(alignment: .bottom) {
             Rectangle().fill(Color(hex: 0x1C1C21)).frame(height: 1)
+        }
+    }
+
+    /// With a history on file, a button that opens it out and scrolls to it.
+    @ViewBuilder
+    private func historyButton(_ proxy: ScrollViewProxy) -> some View {
+        if history != nil {
+            CapsuleButton(title: "History", systemImage: "book.closed",
+                          accessibilityLabel: "Read the history of \(album.title)") {
+                withAnimation(.easeInOut(duration: 0.35)) {
+                    model.expandedAlbumHistory = album.key
+                    proxy.scrollTo(Self.historyAnchor, anchor: .top)
+                }
+            }
+            .help("Read the album's history")
         }
     }
 

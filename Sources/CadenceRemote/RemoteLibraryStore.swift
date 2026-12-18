@@ -560,3 +560,24 @@ extension RemoteError {
         }
     }
 }
+
+// MARK: - Album histories
+
+extension RemoteLibraryStore: AlbumHistoryStore {
+    /// The history kept in the album's folder on the Mac. None from a Mac
+    /// too old to share histories.
+    public func albumHistory(for key: Album.Key) async throws -> AlbumHistory? {
+        let id = key.stableID
+        let remote: RemoteAlbumHistory?
+        do {
+            remote = try await Self.fallingBack { source in
+                try await self.client.albumHistory(id: id, source: source)
+            }
+        } catch RemoteError.newerServerNeeded {
+            return nil
+        }
+        guard let remote else { return nil }
+        let changed = (try? Date(remote.changed, strategy: .iso8601)) ?? .distantPast
+        return AlbumHistory(text: remote.text, updatedAt: changed)
+    }
+}

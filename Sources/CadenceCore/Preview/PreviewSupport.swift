@@ -824,6 +824,61 @@ public enum PreviewData {
         return notes
     }
 
+    /// A history for one record, shaped like the ones the `album-history`
+    /// skill writes, so the album page's History section has something real
+    /// to lay out: front matter, an overview long enough to need "Read
+    /// more", headings, a list and inline styling. The story is made up.
+    public static func albumHistories() -> [Album.Key: AlbumHistory] {
+        let text = """
+            ---
+            artist: Vera Lindqvist
+            album: Sound of the Slow Hours
+            year: 2023
+            generated: 2026-12-18
+            sources:
+              - https://example.org/slow-hours
+            ---
+
+            ## Overview
+
+            Vera Lindqvist's second album, written over one winter in a borrowed \
+            house on the coast north of Gothenburg. It trades the drum machines of \
+            her debut for a piano, a cello and long stretches of near silence, and \
+            became the record that found her an audience outside Sweden.
+
+            ## Background
+
+            After a year of touring her first album, Lindqvist cancelled the last \
+            dates and moved into a friend's summer house for the off season. She \
+            has said she wanted songs that *sounded like the time of day they were \
+            written*, which gave the album its name.
+
+            ## Recording
+
+            - Recorded live in the house's front room over **nine days** in March.
+            - Producer Ola Berg set up two microphones and left them running.
+            - The cello parts were added later in Stockholm, in a single afternoon.
+
+            ## Release
+
+            It came out in October 2023 and reached the Swedish top ten. A \
+            [short film](https://example.org/slow-hours) shot in the house went \
+            with it.
+
+            ## Personnel
+
+            - **Vera Lindqvist**: vocals, piano
+            - **Ola Berg**: producer, percussion
+            - **Malin Ek**: cello
+
+            ## Sources
+
+            - [Example source](https://example.org/slow-hours)
+            """
+        return [slowHours[0].albumKey: AlbumHistory(
+            text: text, updatedAt: Date(timeIntervalSince1970: 1_766_016_000))]
+    }
+
     /// A few catalogs over the preview library, one of which matches nothing.
     public static let catalogs: [Catalog] = [
         Catalog(name: "Hi-Res Shelf", definition: .init(rules: [

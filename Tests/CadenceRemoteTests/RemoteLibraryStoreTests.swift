@@ -243,6 +243,33 @@ struct RemoteLibraryStoreTests {
             #expect(try await server.store.playlists().isEmpty)
         }
     }
+
+    @Test("An album's history comes across, and an album without one has none")
+    func albumHistory() async throws {
+        try await withServer { server in
+            try await addCompilation(to: server)
+            let tapes = Album.Key(albumArtist: "Various Artists", title: "Night Tapes", year: 2021)
+            let text = "---\nalbum: Night Tapes\n---\n\n## Overview\n\nTwo friends, one tape."
+            let changed = Date(timeIntervalSince1970: 1_700_000_000)
+            try await server.store.replaceAlbumHistories(under: server.directory, with: [
+                .init(path: server.directory.appendingPathComponent("history.md"), album: tapes,
+                      history: AlbumHistory(text: text, updatedAt: changed), fingerprint: "1-1"),
+            ])
+            let client = try await server.pair()
+            let other = try #require(try await server.store.albums().first { $0.key != tapes })
+
+            #expect(try await client.album(id: tapes.stableID).cadenceHasHistory == true)
+            #expect(try await client.album(id: other.key.stableID).cadenceHasHistory == nil)
+            #expect(try await client.albumHistory(id: tapes.stableID)?.text == text)
+            #expect(try await client.albumHistory(id: other.key.stableID) == nil)
+            #expect(try await client.albumHistory(id: "al-not-an-album") == nil)
+
+            let store = RemoteLibraryStore(client: client)
+            #expect(try await store.albumHistory(for: tapes)
+                    == AlbumHistory(text: text, updatedAt: changed))
+            #expect(try await store.albumHistory(for: other.key) == nil)
+        }
+    }
 }
 
 @Suite("Another Mac's covers as an ArtworkStore", .serialized)
@@ -351,4 +378,6 @@ struct RemoteListingSharingTests {
             #expect(named.map(\.name) == ["Vera Lindqvist"])
         }
     }
+
 }
+

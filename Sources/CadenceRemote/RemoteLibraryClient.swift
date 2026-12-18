@@ -227,6 +227,20 @@ public final class RemoteLibraryClient: Sendable {
         }
     }
 
+    /// The history kept in the album's folder, or nil for an album without
+    /// one. Throws `.newerServerNeeded` from a Mac too old to share
+    /// histories.
+    public func albumHistory(id: String, source: RemoteReadSource = .network) async throws -> RemoteAlbumHistory? {
+        do {
+            return try await Self.needingNewerServer {
+                try await payload("getCadenceAlbumHistory", "cadenceAlbumHistory",
+                                  [.init(name: "id", value: id)], source: source)
+            }
+        } catch RemoteError.notFound {
+            return nil
+        }
+    }
+
     // MARK: - Edits
 
     /// Sends edits to the Mac, at most 100, and returns its answer to each,
