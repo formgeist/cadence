@@ -534,6 +534,26 @@ public actor RemoteLibraryStore: LibraryStore, MemoryStore {
     }
 }
 
+// MARK: - Lyrics
+
+extension RemoteLibraryStore: LyricsStore {
+    /// The lyrics kept beside the song's file on the Mac. None from a Mac too
+    /// old to share lyrics.
+    public func lyrics(for trackID: Track.ID) async throws -> Lyrics? {
+        let remote: RemoteLyrics?
+        do {
+            remote = try await client.lyrics(songID: RemoteIDs.track(trackID))
+        } catch RemoteError.newerServerNeeded {
+            return nil
+        }
+        guard let remote, !remote.line.isEmpty else { return nil }
+        return Lyrics(lines: remote.line.map {
+            Lyrics.Line(start: remote.synced ? $0.start.map { TimeInterval($0) / 1000 } : nil,
+                        text: $0.value)
+        })
+    }
+}
+
 extension RemoteError {
     /// The Mac is not there to ask, as opposed to answering no. These are
     /// the failures a cached answer may stand in for.

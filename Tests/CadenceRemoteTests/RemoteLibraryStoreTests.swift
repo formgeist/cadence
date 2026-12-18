@@ -69,6 +69,33 @@ struct RemoteLibraryStoreTests {
         }
     }
 
+    @Test("Lyrics come across: timed ones with their times, plain ones without, none for a bare song")
+    func lyrics() async throws {
+        try await withServer { server in
+            try await addCompilation(to: server)
+            let mac = try await server.store.allTracks()
+            #expect(mac.count >= 3)
+            try await server.store.replaceLyrics(
+                under: server.directory,
+                with: [.init(trackURL: mac[0].url, kind: "lrc",
+                             text: "[00:01.50]First\n[01:02.25]Second", fingerprint: "a"),
+                       .init(trackURL: mac[1].url, kind: "txt",
+                             text: "Only words\n\nSecond verse", fingerprint: "b")])
+
+            let store = RemoteLibraryStore(client: try await server.pair())
+            let timed = try #require(try await store.lyrics(for: mac[0].id))
+            #expect(timed.isSynced)
+            #expect(timed.lines == [.init(start: 1.5, text: "First"), .init(start: 62.25, text: "Second")])
+
+            let plain = try #require(try await store.lyrics(for: mac[1].id))
+            #expect(!plain.isSynced)
+            #expect(plain.lines.map(\.text) == ["Only words", "", "Second verse"])
+
+            #expect(try await store.lyrics(for: mac[2].id) == nil)
+            #expect(try await store.lyrics(for: UUID()) == nil)
+        }
+    }
+
     @Test("Artists are worked out as the Mac's own store works them out")
     func artists() async throws {
         try await withServer { server in

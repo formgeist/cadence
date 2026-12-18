@@ -771,6 +771,28 @@ public enum PreviewData {
         InMemoryLibraryStore(tracks: tracks, playlists: playlists, liked: liked)
     }
 
+    /// Timed lyrics for the song every snapshot plays, so the now-playing
+    /// pane has words to show. Invented: no real song's lyrics belong here.
+    public static func lyrics() -> [Track.ID: Lyrics] {
+        let verses = [
+            "The kettle ticks, the window fogs",
+            "A slow hour turns without a sound",
+            "Your coat still hangs behind the door",
+            "And morning finds me on the ground",
+            "",
+            "Hold the light a little longer",
+            "Let the static fill the room",
+            "Nothing here is ever faster",
+            "Than the way the dark comes through",
+            "",
+            "The kettle ticks, the window fogs",
+            "A slow hour turns without a sound",
+        ]
+        return [slowHours[2].id: Lyrics(lines: verses.enumerated().map { index, text in
+            Lyrics.Line(start: TimeInterval(index) * 7.5, text: text)
+        })]
+    }
+
     /// A few notes across the preview library — on whole records and on
     /// single songs, some old enough for Home to bring back — so the album
     /// page, Home and the album of the day all have one to show.

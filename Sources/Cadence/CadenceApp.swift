@@ -225,7 +225,8 @@ final class AppContainer {
             similarCache = remote.history
             // No artwork store: covers can be read but not set, which is
             // what hides the image editors. Memories are the paired Mac's.
-            model = AppModel(store: remote.library, settings: settings, memories: remote.library)
+            model = AppModel(store: remote.library, settings: settings, memories: remote.library,
+                             lyrics: remote.library)
             model.pairedMacName = remote.macName
             importer = LibraryImporter(scanner: nil, bookmarks: scoped)
             artworkLoader = ArtworkLoader(store: remote.artwork)
@@ -248,7 +249,7 @@ final class AppContainer {
                 let scanner = LibraryScanner(
                     store: store, artwork: artwork, router: Self.metadataRouter)
                 model = AppModel(store: store, settings: settings, artwork: artwork,
-                                 memories: store)
+                                 memories: store, lyrics: store)
                 // An edit from a paired device shows here as an agent's does:
                 // the changed part is read again and the banner says who.
                 Task { [model] in
@@ -292,7 +293,8 @@ final class AppContainer {
             folders = SecurityScopedFolders(defaultsKey: "CadencePreviewBookmarks")
             model = AppModel(store: previewStore ?? PreviewData.store(), settings: settings,
                              artwork: previewArtwork,
-                             memories: InMemoryMemoryStore(memories: PreviewData.memories()))
+                             memories: InMemoryMemoryStore(memories: PreviewData.memories()),
+                             lyrics: InMemoryLyricsStore(lyrics: PreviewData.lyrics()))
             importer = LibraryImporter(scanner: nil, bookmarks: folders)
             artworkLoader = ArtworkLoader(store: previewArtwork)
             sharingBackend = PreviewSharingBackend()

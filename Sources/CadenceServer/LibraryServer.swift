@@ -88,6 +88,8 @@ public struct LibraryServer: Sendable {
         case getAlbum
         case getAlbumList2
         case getSong
+        /// OpenSubsonic's `songLyrics`: the `.lrc` or `.txt` beside a song.
+        case getLyricsBySongId
         case search3
         case stream
         case download
@@ -174,7 +176,8 @@ public struct LibraryServer: Sendable {
                            Extension(name: "cadenceDownloadTokens", versions: [1]),
                            Extension(name: "cadenceCatalogs", versions: [1]),
                            Extension(name: "cadenceMemories", versions: [1]),
-                           Extension(name: "cadenceEdits", versions: [1])])
+                           Extension(name: "cadenceEdits", versions: [1]),
+                           Extension(name: "songLyrics", versions: [1])])
             case .getMusicFolders:
                 return ok("musicFolders", endpoints.musicFolders())
             case .getArtists:
@@ -187,6 +190,8 @@ public struct LibraryServer: Sendable {
                 return ok("albumList2", try await endpoints.albumList(request))
             case .getSong:
                 return ok("song", try await endpoints.song(request))
+            case .getLyricsBySongId:
+                return ok("lyricsList", try await endpoints.lyrics(request))
             case .search3:
                 return ok("searchResult3", try await endpoints.search(request))
             case .getPlaylists:

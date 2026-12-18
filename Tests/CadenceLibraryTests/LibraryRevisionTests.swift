@@ -123,6 +123,34 @@ struct LibraryRevisionTests {
         }
     }
 
+    @Test("Lyrics changes move the revision: lyrics are shared with paired devices")
+    func lyrics() async throws {
+        try await withStore { store in
+            let root = URL(fileURLWithPath: "/music")
+            var record = SQLiteLibraryStore.LyricsRecord(
+                trackURL: URL(fileURLWithPath: "/music/Slow Hours/Morning Static.flac"),
+                kind: "lrc", text: "[00:01.00]Words.", fingerprint: "16-1")
+            let created = try await moves(store) {
+                try await store.replaceLyrics(under: root, with: [record])
+            }
+            #expect(created)
+            let unchanged = try await moves(store) {
+                try await store.replaceLyrics(under: root, with: [record])
+            }
+            #expect(!unchanged)
+            record.text = "[00:01.00]More words."
+            record.fingerprint = "21-2"
+            let changed = try await moves(store) {
+                try await store.replaceLyrics(under: root, with: [record])
+            }
+            #expect(changed)
+            let deleted = try await moves(store) {
+                try await store.replaceLyrics(under: root, with: [])
+            }
+            #expect(deleted)
+        }
+    }
+
     @Test("Recording a paired device's edit does not move the revision")
     func appliedEdits() async throws {
         try await withStore { store in

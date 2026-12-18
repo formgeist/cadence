@@ -747,6 +747,75 @@ public final class SQLiteLibraryStore: LibraryStore, Sendable {
         }
     }
 
+    // MARK: - Lyrics
+
+    /// One lyrics sidecar the scanner found beside a song's audio file.
+    public struct LyricsRecord: Sendable, Equatable {
+        /// The audio file the lyrics belong to.
+        public var trackURL: URL
+        /// The sidecar's extension: `lrc` for timed lines, `txt` for plain.
+        public var kind: String
+        public var text: String
+        /// Size and mtime of the sidecar.
+        public var fingerprint: String
+
+        public init(trackURL: URL, kind: String, text: String, fingerprint: String) {
+            self.trackURL = trackURL
+            self.kind = kind
+            self.text = text
+            self.fingerprint = fingerprint
+        }
+    }
+
+    /// Every lyrics record on file, by audio file, so the scanner can skip
+    /// re-reading a sidecar whose size and mtime have not changed.
+    public func lyricsRecords() async throws -> [URL: LyricsRecord] {
+        try await pool.read { db in
+            try Row.fetchAll(db, sql: "SELECT * FROM trackLyrics")
+                .reduce(into: [URL: LyricsRecord]()) { result, row in
+                    guard let url = URL(string: row["trackURL"]) else { return }
+                    result[url] = LyricsRecord(trackURL: url, kind: row["kind"],
+                                               text: row["text"], fingerprint: row["fingerprint"])
+                }
+        }
+    }
+
+    /// Replaces the lyrics under `root` with `records`, leaving those of
+    /// every other watched root alone. Rows that come back unchanged are not
+    /// rewritten, so an idle rescan does not move the library revision.
+    public func replaceLyrics(under root: URL, with records: [LyricsRecord]) async throws {
+        let existing = try await lyricsRecords()
+        let wanted = Dictionary(records.map { ($0.trackURL, $0) }) { first, _ in first }
+        try await pool.write { db in
+            for (url, _) in existing
+            where LibraryScanner.isDescendant(url, of: root) && wanted[url] == nil {
+                try db.execute(sql: "DELETE FROM trackLyrics WHERE trackURL = ?",
+                               arguments: [url.absoluteString])
+            }
+            for record in records where existing[record.trackURL] != record {
+                try db.execute(sql: """
+                    INSERT INTO trackLyrics (trackURL, kind, text, fingerprint)
+                    VALUES (?, ?, ?, ?)
+                    ON CONFLICT(trackURL) DO UPDATE SET
+                        kind = excluded.kind,
+                        text = excluded.text,
+                        fingerprint = excluded.fingerprint
+                    """, arguments: [record.trackURL.absoluteString, record.kind,
+                                     record.text, record.fingerprint])
+            }
+        }
+    }
+
+    /// The audio file of every track under `root`: what the scanner needs to
+    /// look for sidecars, including beside tracks it skipped as unchanged.
+    public func trackURLs(under root: URL) async throws -> [URL] {
+        try await pool.read { db in
+            try String.fetchAll(db, sql: "SELECT url FROM track")
+                .compactMap { URL(string: $0) }
+                .filter { LibraryScanner.isDescendant($0, of: root) }
+        }
+    }
+
     /// Path and album artist of every track under `root` — what the scanner
     /// needs to tie an `artist.jpg` to an artist, including for the tracks it
     /// skipped as unchanged.
@@ -1083,6 +1152,24 @@ extension SQLiteLibraryStore: SimilarArtistCache {
     public func clearSimilarArtistCache() async throws {
         try await pool.write { db in
             try db.execute(sql: "DELETE FROM similarArtistCache")
+        }
+    }
+}
+
+// MARK: - Lyrics
+
+extension SQLiteLibraryStore: LyricsStore {
+    /// The lyrics found beside the track's file. A track whose file is in two
+    /// watched roots has one row, so the answer is the same each call.
+    public func lyrics(for trackID: Track.ID) async throws -> Lyrics? {
+        try await pool.read { db in
+            try Row.fetchOne(db, sql: """
+                SELECT trackLyrics.kind, trackLyrics.text FROM trackLyrics
+                JOIN track ON track.url = trackLyrics.trackURL
+                WHERE track.id = ?
+                """, arguments: [trackID.uuidString]).map { row in
+                Lyrics(text: row["text"], synced: row["kind"] == "lrc")
+            }
         }
     }
 }

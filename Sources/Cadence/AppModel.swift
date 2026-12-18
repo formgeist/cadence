@@ -525,11 +525,13 @@ final class AppModel {
 
     init(store: any LibraryStore, settings: any SettingsStore = InMemorySettingsStore(),
          artwork: (any ArtworkStore)? = nil,
-         memories memoryStore: any MemoryStore = InMemoryMemoryStore()) {
+         memories memoryStore: any MemoryStore = InMemoryMemoryStore(),
+         lyrics lyricsStore: any LyricsStore = InMemoryLyricsStore()) {
         self.store = store
         self.settings = settings
         self.artwork = artwork
         self.memoryStore = memoryStore
+        self.lyricsStore = lyricsStore
         // Only a library of this Mac's own: a paired Mac's covers live on
         // that Mac, and its notes are its own to put on its desktop.
         self.memoryWidget = artwork.flatMap { MemoryWidgetPublisher(artwork: $0) }
@@ -1070,6 +1072,22 @@ final class AppModel {
     var currentAlbum: Album? {
         guard case .album(let key) = screen else { return nil }
         return album(for: key)
+    }
+
+    // MARK: Lyrics
+
+    /// Whether the now-playing pane shows the song's lyrics where it would
+    /// show the queue. Kept here so it holds from one song to the next.
+    var showsLyrics = false
+
+    /// Where lyrics are read from: what the last scan found beside each
+    /// song's file, or what a paired Mac's scan found.
+    private let lyricsStore: any LyricsStore
+
+    /// The lyrics beside the song's file, or nil for a song with none. Read
+    /// when the song starts, not held for the whole library.
+    func lyrics(for track: Track) async -> Lyrics? {
+        try? await lyricsStore.lyrics(for: track.id)
     }
 
     // MARK: Memories

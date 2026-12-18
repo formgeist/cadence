@@ -270,6 +270,7 @@ public actor LibraryScanner {
         try Task.checkCancellation()
         for root in roots {
             try await refreshFolderArtistImages(under: root)
+            try await refreshLyrics(under: root)
         }
 
         progress.currentFile = nil
@@ -367,6 +368,47 @@ public actor LibraryScanner {
                                 fingerprint: fingerprint))
         }
         try await store.replaceFolderArtistImages(under: root, with: images)
+    }
+
+    // MARK: - Lyrics
+
+    /// Finds the `.lrc` or `.txt` beside each track under `root` and records
+    /// its text.
+    ///
+    /// A sidecar has its audio file's name with the extension swapped, so
+    /// `01 Song.flac` has `01 Song.lrc`. Timed lyrics win over plain ones when
+    /// both exist. A sidecar is read only when its size or mtime has changed
+    /// since the last scan, and one over `Lyrics.maximumSize`, or not UTF-8, is
+    /// skipped.
+    private func refreshLyrics(under root: URL) async throws {
+        let tracks = try await store.trackURLs(under: root)
+        let known = try await store.lyricsRecords()
+        let manager = FileManager.default
+
+        var records: [SQLiteLibraryStore.LyricsRecord] = []
+        for url in tracks {
+            try Task.checkCancellation()
+            for kind in Lyrics.fileExtensions {
+                let sidecar = url.deletingPathExtension().appendingPathExtension(kind)
+                guard manager.fileExists(atPath: sidecar.path),
+                      let fingerprint = FLACMetadataReader.fingerprint(for: sidecar) else { continue }
+
+                if let previous = known[url], previous.kind == kind, previous.fingerprint == fingerprint {
+                    records.append(previous)
+                } else if let attributes = try? manager.attributesOfItem(atPath: sidecar.path),
+                          let size = (attributes[.size] as? NSNumber)?.intValue,
+                          size <= Lyrics.maximumSize,
+                          let data = try? Data(contentsOf: sidecar),
+                          let text = String(data: data, encoding: .utf8) {
+                    records.append(.init(trackURL: url, kind: kind, text: text, fingerprint: fingerprint))
+                } else {
+                    // Unreadable or too big: the next kind may still do.
+                    continue
+                }
+                break
+            }
+        }
+        try await store.replaceLyrics(under: root, with: records)
     }
 
     private static func artistImage(in folder: URL) -> URL? {

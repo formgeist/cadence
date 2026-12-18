@@ -356,3 +356,23 @@ public struct RemoteDownloadToken: Decodable, Sendable, Equatable {
 
     public var expiryDate: Date? { try? Date(expires, strategy: .iso8601) }
 }
+
+// MARK: - Lyrics
+
+/// OpenSubsonic's `lyricsList`, from `getLyricsBySongId`.
+struct LyricsListPayload: Decodable {
+    var structuredLyrics: [RemoteLyrics]?
+}
+
+/// One set of lyrics for a song. Cadence's Mac sends at most one: the sidecar
+/// beside the file.
+public struct RemoteLyrics: Decodable, Sendable, Equatable {
+    public struct Line: Decodable, Sendable, Equatable {
+        /// Milliseconds from the start of the song. Absent in unsynced lyrics.
+        public var start: Int?
+        public var value: String
+    }
+
+    public var synced: Bool
+    public var line: [Line]
+}
