@@ -271,6 +271,7 @@ public actor LibraryScanner {
         for root in roots {
             try await refreshFolderArtistImages(under: root)
             try await refreshLyrics(under: root)
+            try await refreshAlbumHistories(under: root)
         }
 
         progress.currentFile = nil
@@ -409,6 +410,70 @@ public actor LibraryScanner {
             }
         }
         try await store.replaceLyrics(under: root, with: records)
+    }
+
+    // MARK: - Album histories
+
+    /// Finds a `history.md` for each album under `root` and records its text.
+    ///
+    /// A history sits in the album's folder, or the folder above when the
+    /// audio is in disc folders (`CD1`, `Disc 2`), and goes to the album
+    /// holding more than half the tracks it covers: one stray single in an
+    /// album's folder does not take its history, and one file at the top of
+    /// a mixed folder goes to nobody. The file is read only when its size or
+    /// mtime has changed since the last scan.
+    private func refreshAlbumHistories(under root: URL) async throws {
+        let tracks = try await store.albumKeys(under: root)
+        let known = try await store.albumHistoryRecords()
+        let manager = FileManager.default
+
+        var fileForFolder: [URL: URL?] = [:]
+        func history(in folder: URL) -> URL? {
+            if let cached = fileForFolder[folder] { return cached }
+            let candidate = folder.appendingPathComponent(AlbumHistory.fileName)
+            let found = manager.fileExists(atPath: candidate.path) ? candidate : nil
+            fileForFolder[folder] = found
+            return found
+        }
+
+        var albumsByFile: [URL: [Album.Key: Int]] = [:]
+        for (url, album) in tracks {
+            let folder = url.deletingLastPathComponent()
+            var file = history(in: folder)
+            if file == nil, AlbumHistory.isDiscFolder(named: folder.lastPathComponent) {
+                // Never above the root: a disc folder at the top of a watched
+                // folder has no album folder of its own to look in.
+                let parent = folder.deletingLastPathComponent()
+                if parent.pathComponents.count >= root.pathComponents.count {
+                    file = history(in: parent)
+                }
+            }
+            if let file { albumsByFile[file, default: [:]][album, default: 0] += 1 }
+        }
+
+        var records: [SQLiteLibraryStore.AlbumHistoryRecord] = []
+        for (path, counts) in albumsByFile.sorted(by: { $0.key.path < $1.key.path }) {
+            let total = counts.values.reduce(0, +)
+            guard let (album, count) = counts.max(by: { $0.value < $1.value }),
+                  count * 2 > total,
+                  let fingerprint = FLACMetadataReader.fingerprint(for: path) else { continue }
+
+            if var previous = known[path], previous.fingerprint == fingerprint {
+                previous.album = album
+                records.append(previous)
+                continue
+            }
+            guard let attributes = try? manager.attributesOfItem(atPath: path.path),
+                  let size = (attributes[.size] as? NSNumber)?.intValue,
+                  size <= AlbumHistory.maximumSize,
+                  let data = try? Data(contentsOf: path),
+                  let text = String(data: data, encoding: .utf8) else { continue }
+            let modified = (attributes[.modificationDate] as? Date) ?? Date()
+            records.append(.init(path: path, album: album,
+                                 history: AlbumHistory(text: text, updatedAt: modified),
+                                 fingerprint: fingerprint))
+        }
+        try await store.replaceAlbumHistories(under: root, with: records)
     }
 
     private static func artistImage(in folder: URL) -> URL? {

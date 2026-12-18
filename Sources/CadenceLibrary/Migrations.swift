@@ -459,6 +459,37 @@ public enum Migrations {
             }
         }
 
+        // Album histories: the `history.md` the scanner found in an album's
+        // folder, kept as text so the album page and paired devices read it
+        // without touching the disk. Keyed by the file's path, as
+        // `folderArtistImage` is, and for the same reasons: a scan replaces
+        // only the rows under the root it scanned, and `fingerprint` (size
+        // and mtime) spares an idle rescan from re-reading the file. The
+        // album is named, not referenced, so the row outlives a rescan.
+        // Shared (`getCadenceAlbumHistory`), so it moves the revision.
+        migrator.registerMigration("v24-album-history") { db in
+            try db.create(table: "albumHistory") { t in
+                t.primaryKey("path", .text)
+                t.column("albumArtist", .text).notNull()
+                t.column("albumTitle", .text).notNull()
+                t.column("albumYear", .integer)
+                t.column("text", .text).notNull()
+                t.column("fingerprint", .text).notNull()
+                t.column("updatedAt", .double).notNull()
+            }
+            try db.create(index: "albumHistory_on_album", on: "albumHistory",
+                          columns: ["albumArtist", "albumTitle", "albumYear"])
+            for event in ["INSERT", "UPDATE", "DELETE"] {
+                try db.execute(sql: """
+                    CREATE TRIGGER albumHistory_\(event.lowercased())_revision
+                    AFTER \(event) ON albumHistory
+                    BEGIN
+                        UPDATE libraryRevision SET value = value + 1 WHERE id = 1;
+                    END
+                    """)
+            }
+        }
+
         return migrator
     }
 

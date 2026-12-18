@@ -108,7 +108,26 @@ struct LibraryEndpoints: Sendable {
               let album = try await library.album(for: key) else {
             throw EndpointFailure.notFound
         }
-        return AlbumItem(album)
+        var item = AlbumItem(album)
+        // Only when there is one, so the field is absent rather than false
+        // for every album without, as it is from a Mac too old to know.
+        if try await library.albumHistory(for: key) != nil { item.cadenceHasHistory = true }
+        return item
+    }
+
+    // MARK: - getCadenceAlbumHistory
+
+    /// The history of the album `id` names. "Not found" for an album with
+    /// none, as for an album not in the library: either way there is
+    /// nothing to show. The id is only ever looked up, never used as a path.
+    func albumHistory(_ request: HTTPRequest) async throws -> AlbumHistoryItem {
+        let id = try Self.required("id", in: request)
+        guard let key = try await library.albumKey(forStableID: id),
+              let history = try await library.albumHistory(for: key) else {
+            throw EndpointFailure.notFound
+        }
+        return AlbumHistoryItem(albumId: id, text: history.text,
+                                changed: Timestamp.string(history.updatedAt))
     }
 
     // MARK: - getSong

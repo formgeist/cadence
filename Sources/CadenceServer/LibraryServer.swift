@@ -103,6 +103,8 @@ public struct LibraryServer: Sendable {
         case getCadenceCatalog
         /// Cadence's own: every memory, for a device to show and edit.
         case getCadenceMemories
+        /// Cadence's own: the `history.md` kept in one album's folder.
+        case getCadenceAlbumHistory
         /// Cadence's own, and the one write: a batch of edits from a device
         /// allowed to make them. See `LibraryEditor`.
         case applyCadenceEdits
@@ -176,6 +178,7 @@ public struct LibraryServer: Sendable {
                            Extension(name: "cadenceDownloadTokens", versions: [1]),
                            Extension(name: "cadenceCatalogs", versions: [1]),
                            Extension(name: "cadenceMemories", versions: [1]),
+                           Extension(name: "cadenceAlbumHistory", versions: [1]),
                            Extension(name: "cadenceEdits", versions: [1]),
                            Extension(name: "songLyrics", versions: [1])])
             case .getMusicFolders:
@@ -208,6 +211,8 @@ public struct LibraryServer: Sendable {
                 return ok("cadenceCatalog", try await endpoints.catalog(request, now: configuration.now()))
             case .getCadenceMemories:
                 return ok("cadenceMemories", try await endpoints.memories())
+            case .getCadenceAlbumHistory:
+                return ok("cadenceAlbumHistory", try await endpoints.albumHistory(request))
             case .applyCadenceEdits:
                 guard let device, await authenticator.mayEdit(device) else {
                     return failure(.notAuthorized, "This Mac doesn't allow edits from this device.")
