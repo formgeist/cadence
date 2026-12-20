@@ -1078,8 +1078,9 @@ final class AppModel {
 
     // MARK: Lyrics
 
-    /// Whether the now-playing pane shows the song's lyrics where it would
-    /// show the queue. Kept here so it holds from one song to the next.
+    /// Whether the immersive view sets the song's lyrics beside the artwork,
+    /// for a song that has some. Kept here so it holds from one song to the
+    /// next, and from one visit to the immersive view to the next.
     var showsLyrics = false
 
     /// Where lyrics are read from: what the last scan found beside each

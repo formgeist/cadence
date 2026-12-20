@@ -252,6 +252,12 @@ struct CadenceGlyph: Sendable {
     /// against a record.
     private static let memory = CadenceGlyph([.line(
         "M6 5h12a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-6.5L7 20.5V17H6a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2zM8 9.5h8M8 12.5h5")])
+    /// A speech bubble holding a pair of quote marks: the words of the song.
+    private static let lyrics = CadenceGlyph([
+        .line("M6.5 4.5h11a2.5 2.5 0 0 1 2.5 2.5v7.5a2.5 2.5 0 0 1-2.5 2.5H12l-4.5 3.5V17h-1A2.5 2.5 0 0 1 4 14.5V7a2.5 2.5 0 0 1 2.5-2.5z"),
+        .dot(9.4, 10, 1.6), .line("M11 10c0 1.5-.7 2.5-1.9 3", width: 1.5),
+        .dot(14.4, 10, 1.6), .line("M16 10c0 1.5-.7 2.5-1.9 3", width: 1.5),
+    ])
     /// An open book: a record's history, the story kept beside it.
     private static let history = CadenceGlyph([.line(
         "M12 7.2C10.2 5.7 7.6 5 4.5 5.2v12.6c3.1-.2 5.7.5 7.5 2 1.8-1.5 4.4-2.2 7.5-2V5.2c-3.1-.2-5.7.5-7.5 2zM12 7.2v12.6")])
@@ -355,6 +361,7 @@ struct CadenceGlyph: Sendable {
         "heart.slash": heartSlash,
         "text.bubble": memory,
         "book.closed": history,
+        "quote.bubble": lyrics,
         "photo": photo,
         "text.badge.plus": addToPlaylist,
         "magnifyingglass": search,

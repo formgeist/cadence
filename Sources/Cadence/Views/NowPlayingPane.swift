@@ -7,25 +7,11 @@ struct NowPlayingPane: View {
     @Environment(PlaybackController.self) private var playback
     @Environment(\.isSilentPlayback) private var isSilentPlayback
     @State private var isHoveringArt = false
-    /// The playing song's lyrics, nil for a song with none.
-    @State private var lyrics: Lyrics?
-
-    private struct LyricsLoad: Equatable {
-        var track: Track.ID
-        var revision: Int
-    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             if let track = playback.currentTrack {
-                Group { content(for: track) }
-                    .onChange(of: track.id) { lyrics = nil }
-                    // Again for each song, and again when the library changes:
-                    // a rescan may have found, changed or lost the file.
-                    .task(id: LyricsLoad(track: track.id, revision: model.libraryGeneration)) {
-                        let loaded = await model.lyrics(for: track)
-                        if loaded != lyrics { lyrics = loaded }
-                    }
+                content(for: track)
             } else {
                 idle
             }
@@ -162,59 +148,13 @@ struct NowPlayingPane: View {
         }
         .layoutPriority(1)
 
-        if model.showsLyrics, let lyrics, let track = playback.currentTrack {
-            lyricsSection(lyrics, for: track)
-        } else {
-            upNext
-        }
-    }
-
-    /// "Up next" and, for a song with lyrics, "Lyrics": the two things the
-    /// lower half of the pane can show.
-    private var lowerTabs: some View {
-        HStack(spacing: Tokens.Space.m) {
-            tab("Up next", isSelected: !(model.showsLyrics && lyrics != nil)) {
-                model.showsLyrics = false
-            }
-            if lyrics != nil {
-                tab("Lyrics", isSelected: model.showsLyrics) { model.showsLyrics = true }
-            }
-        }
-    }
-
-    private func tab(_ title: String, isSelected: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            SectionLabel(title, color: isSelected ? Tokens.Palette.textSecondary
-                                                  : Tokens.Palette.textFaint)
-        }
-        .plainControl()
-        .accessibilityAddTraits(isSelected ? .isSelected : [])
-    }
-
-    private func lyricsSection(_ lyrics: Lyrics, for track: Track) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack {
-                lowerTabs
-                Spacer()
-            }
-            .padding(.horizontal, Tokens.Space.paneInset)
-            .padding(.bottom, 10)
-
-            NowPlayingLyrics(track: track, lyrics: lyrics)
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .padding(.top, 14)
-        .padding(.top, Tokens.Space.xl)
-        .overlay(alignment: .top) {
-            Rectangle().fill(Color(hex: 0x1C1C21)).frame(height: 1)
-                .padding(.top, Tokens.Space.xl)
-        }
+        upNext
     }
 
     private var upNext: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack {
-                lowerTabs
+                SectionLabel("Up next")
                 Spacer()
                 if !playback.upNext.isEmpty {
                     HStack(spacing: Tokens.Space.s) {

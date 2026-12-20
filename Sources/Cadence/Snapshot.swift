@@ -236,6 +236,18 @@ enum Snapshot {
             container.model.isImmersive = true
         },
 
+        // The playing song's lyrics beside the artwork, switched on from the
+        // top bar, a line in. Again at the smallest window, where the
+        // artwork gives up the most room to them.
+        Shot(name: "10d-immersive-lyrics", size: Tokens.Layout.defaultWindow) { container in
+            container.model.isImmersive = true
+            container.model.showsLyrics = true
+        },
+        Shot(name: "10e-immersive-lyrics-minimum", size: Tokens.Layout.minWindow) { container in
+            container.model.isImmersive = true
+            container.model.showsLyrics = true
+        },
+
         // The mini player in place of the Now Playing panel: the library
         // takes the full width, the playing track floats in the corner.
         Shot(name: "10c-mini-player", size: Tokens.Layout.defaultWindow,
@@ -390,12 +402,6 @@ enum Snapshot {
         // The smallest window the layout has to survive.
         Shot(name: "12-minimum-window", size: Tokens.Layout.minWindow) { container in
             container.model.tab = .albums
-        },
-
-        // The playing song's lyrics where the queue would be, a line in.
-        Shot(name: "12a-now-playing-lyrics", size: CGSize(width: 1_280, height: 1_300)) { container in
-            container.model.tab = .albums
-            container.model.showsLyrics = true
         },
 
         // The smallest window with a long sidebar and a track playing. Twenty
@@ -610,7 +616,7 @@ enum Snapshot {
             // Longer than the preview pass: artwork loads asynchronously, and a
             // shot taken before it arrives shows placeholders and proves
             // nothing.
-            for _ in 0..<10 { try await Task.sleep(for: .milliseconds(120)) }
+            for _ in 0..<4 { try await Task.sleep(for: .milliseconds(120)) }
 
             guard let contentView = window.contentView else { continue }
             contentView.layoutSubtreeIfNeeded()
