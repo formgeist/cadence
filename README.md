@@ -398,6 +398,21 @@ log. A memory outlives a rescan, a moved folder, even the record leaving the
 library: it simply stays out of sight until the record is back. Emptying a
 note's text deletes it.
 
+## Album histories
+
+An album can carry its story: a `history.md` beside its audio files, or in
+the folder above when the record is split into disc folders (`CD1`,
+`Disc 2`). Each scan reads it, a plain rescan included, so a file dropped in
+or edited shows up without re-reading the music. The album page shows the
+overview under the track list with **Read More** to unfold the rest, and a
+**History** button in the header jumps to it. Paired devices get it from
+the Mac with `getCadenceAlbumHistory`.
+
+The file is Markdown with YAML front matter. Cadence styles `##` and `###`
+headings, paragraphs, `-` lists, bold, italics and links; anything else
+shows as plain text. Cadence never writes or fetches these files: you write
+them, by hand or with a tool of your own.
+
 ## Building UI before the audio layer works
 
 `MockPlayerEngine` advances a clock instead of decoding, and fakes the gapless

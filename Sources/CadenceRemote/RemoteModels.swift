@@ -42,6 +42,21 @@ public struct RemoteAlbum: Codable, Sendable, Equatable, Identifiable {
     public var genre: String?
     /// Present from `album(id:)`, absent in lists.
     public var song: [RemoteSong]?
+    /// True from `album(id:)` when the album has a history for
+    /// `albumHistory(id:)`. Nil for an album without one, and from a Mac too
+    /// old to share histories.
+    public var cadenceHasHistory: Bool?
+}
+
+/// The `history.md` kept in an album's folder on the Mac, from
+/// `getCadenceAlbumHistory`.
+public struct RemoteAlbumHistory: Codable, Sendable, Equatable {
+    /// The album's id, as `getAlbum` takes it.
+    public var albumId: String
+    /// The file as written, front matter and all.
+    public var text: String
+    /// ISO 8601. When the file last changed.
+    public var changed: String
 }
 
 public struct RemoteSong: Codable, Sendable, Equatable, Identifiable {

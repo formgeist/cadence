@@ -252,6 +252,9 @@ struct CadenceGlyph: Sendable {
     /// against a record.
     private static let memory = CadenceGlyph([.line(
         "M6 5h12a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-6.5L7 20.5V17H6a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2zM8 9.5h8M8 12.5h5")])
+    /// An open book: a record's history, the story kept beside it.
+    private static let history = CadenceGlyph([.line(
+        "M12 7.2C10.2 5.7 7.6 5 4.5 5.2v12.6c3.1-.2 5.7.5 7.5 2 1.8-1.5 4.4-2.2 7.5-2V5.2c-3.1-.2-5.7.5-7.5 2zM12 7.2v12.6")])
     private static let photo = CadenceGlyph([
         .rect(4, 5, 16, 14, radius: 2.5, filled: false), .ring(9, 10, 1.4),
         .line("M4.5 16.5l4.2-3.7a1.4 1.4 0 0 1 1.9.1l2.6 2.6 1.5-1.4a1.4 1.4 0 0 1 1.9 0l2.9 2.5"),
@@ -351,6 +354,7 @@ struct CadenceGlyph: Sendable {
         "heart.fill": heartFill,
         "heart.slash": heartSlash,
         "text.bubble": memory,
+        "book.closed": history,
         "photo": photo,
         "text.badge.plus": addToPlaylist,
         "magnifyingglass": search,

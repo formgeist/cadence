@@ -526,12 +526,14 @@ final class AppModel {
     init(store: any LibraryStore, settings: any SettingsStore = InMemorySettingsStore(),
          artwork: (any ArtworkStore)? = nil,
          memories memoryStore: any MemoryStore = InMemoryMemoryStore(),
-         lyrics lyricsStore: any LyricsStore = InMemoryLyricsStore()) {
+         lyrics lyricsStore: any LyricsStore = InMemoryLyricsStore(),
+         histories historyStore: any AlbumHistoryStore = InMemoryAlbumHistoryStore()) {
         self.store = store
         self.settings = settings
         self.artwork = artwork
         self.memoryStore = memoryStore
         self.lyricsStore = lyricsStore
+        self.historyStore = historyStore
         // Only a library of this Mac's own: a paired Mac's covers live on
         // that Mac, and its notes are its own to put on its desktop.
         self.memoryWidget = artwork.flatMap { MemoryWidgetPublisher(artwork: $0) }
@@ -1091,6 +1093,21 @@ final class AppModel {
     }
 
     // MARK: Memories
+
+    /// The album whose history is unfolded, kept here rather than in the
+    /// page so going back to the record finds it as it was left.
+    var expandedAlbumHistory: Album.Key?
+
+    /// Where album histories are read from: what the last scan found in each
+    /// album's folder, or what a paired Mac's scan found.
+    private let historyStore: any AlbumHistoryStore
+
+    /// The `history.md` kept in the album's folder, or nil for an album with
+    /// none. Read when an album page opens, not held for the whole library:
+    /// a history is long, and most records have none.
+    func albumHistory(for key: Album.Key) async -> AlbumHistory? {
+        try? await historyStore.albumHistory(for: key)
+    }
 
     /// Where memories are kept — the library database in the app, memory in
     /// previews and tests.

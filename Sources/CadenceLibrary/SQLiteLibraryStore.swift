@@ -767,6 +767,23 @@ public final class SQLiteLibraryStore: LibraryStore, Sendable {
         }
     }
 
+    // MARK: - Album histories
+
+    /// One `history.md` the scanner found on disk and the album it tells.
+    public struct AlbumHistoryRecord: Sendable, Equatable {
+        public var path: URL
+        public var album: Album.Key
+        public var history: AlbumHistory
+        public var fingerprint: String
+
+        public init(path: URL, album: Album.Key, history: AlbumHistory, fingerprint: String) {
+            self.path = path
+            self.album = album
+            self.history = history
+            self.fingerprint = fingerprint
+        }
+    }
+
     /// Every lyrics record on file, by audio file, so the scanner can skip
     /// re-reading a sidecar whose size and mtime have not changed.
     public func lyricsRecords() async throws -> [URL: LyricsRecord] {
@@ -776,6 +793,18 @@ public final class SQLiteLibraryStore: LibraryStore, Sendable {
                     guard let url = URL(string: row["trackURL"]) else { return }
                     result[url] = LyricsRecord(trackURL: url, kind: row["kind"],
                                                text: row["text"], fingerprint: row["fingerprint"])
+                }
+        }
+    }
+
+    /// Every history on file, by path, so the scanner can skip re-reading
+    /// one whose size and mtime have not changed.
+    public func albumHistoryRecords() async throws -> [URL: AlbumHistoryRecord] {
+        try await pool.read { db in
+            try Row.fetchAll(db, sql: "SELECT * FROM albumHistory")
+                .reduce(into: [URL: AlbumHistoryRecord]()) { result, row in
+                    guard let url = URL(string: row["path"]) else { return }
+                    result[url] = Self.albumHistoryRecord(url, row)
                 }
         }
     }
@@ -806,6 +835,48 @@ public final class SQLiteLibraryStore: LibraryStore, Sendable {
         }
     }
 
+    private static func albumHistoryRecord(_ url: URL, _ row: Row) -> AlbumHistoryRecord {
+        AlbumHistoryRecord(
+            path: url,
+            album: Album.Key(albumArtist: row["albumArtist"], title: row["albumTitle"],
+                             year: row["albumYear"]),
+            history: AlbumHistory(text: row["text"],
+                                  updatedAt: Date(timeIntervalSince1970: row["updatedAt"])),
+            fingerprint: row["fingerprint"])
+    }
+
+    /// Replaces the histories under `root` with `records`, leaving those of
+    /// every other watched root alone. Rows that come back unchanged are not
+    /// rewritten, so an idle rescan does not move the library revision.
+    public func replaceAlbumHistories(under root: URL, with records: [AlbumHistoryRecord]) async throws {
+        let existing = try await albumHistoryRecords()
+        let wanted = Dictionary(records.map { ($0.path, $0) }) { first, _ in first }
+        try await pool.write { db in
+            for (url, _) in existing
+            where LibraryScanner.isDescendant(url, of: root) && wanted[url] == nil {
+                try db.execute(sql: "DELETE FROM albumHistory WHERE path = ?",
+                               arguments: [url.absoluteString])
+            }
+            for record in records where existing[record.path] != record {
+                try db.execute(sql: """
+                    INSERT INTO albumHistory (path, albumArtist, albumTitle, albumYear,
+                                              text, fingerprint, updatedAt)
+                    VALUES (?, ?, ?, ?, ?, ?, ?)
+                    ON CONFLICT(path) DO UPDATE SET
+                        albumArtist = excluded.albumArtist,
+                        albumTitle = excluded.albumTitle,
+                        albumYear = excluded.albumYear,
+                        text = excluded.text,
+                        fingerprint = excluded.fingerprint,
+                        updatedAt = excluded.updatedAt
+                    """, arguments: [record.path.absoluteString, record.album.albumArtist,
+                                     record.album.title, record.album.year,
+                                     record.history.text, record.fingerprint,
+                                     record.history.updatedAt.timeIntervalSince1970])
+            }
+        }
+    }
+
     /// The audio file of every track under `root`: what the scanner needs to
     /// look for sidecars, including beside tracks it skipped as unchanged.
     public func trackURLs(under root: URL) async throws -> [URL] {
@@ -813,6 +884,33 @@ public final class SQLiteLibraryStore: LibraryStore, Sendable {
             try String.fetchAll(db, sql: "SELECT url FROM track")
                 .compactMap { URL(string: $0) }
                 .filter { LibraryScanner.isDescendant($0, of: root) }
+        }
+    }
+
+    /// The albums that have a history, for marking them in a listing.
+    public func albumKeysWithHistory() async throws -> Set<Album.Key> {
+        try await pool.read { db in
+            Set(try Row.fetchAll(db, sql: """
+                SELECT DISTINCT albumArtist, albumTitle, albumYear FROM albumHistory
+                """).map {
+                Album.Key(albumArtist: $0["albumArtist"], title: $0["albumTitle"],
+                          year: $0["albumYear"])
+            })
+        }
+    }
+
+    /// Path and album of every track under `root`: what the scanner needs to
+    /// tie a `history.md` to a record, including for tracks it skipped as
+    /// unchanged.
+    public func albumKeys(under root: URL) async throws -> [(url: URL, album: Album.Key)] {
+        try await pool.read { db in
+            try Row.fetchAll(db, sql: "SELECT url, albumArtist, albumTitle, year FROM track")
+                .compactMap { row in
+                    guard let url = URL(string: row["url"]),
+                          LibraryScanner.isDescendant(url, of: root) else { return nil }
+                    return (url, Album.Key(albumArtist: row["albumArtist"],
+                                           title: row["albumTitle"], year: row["year"]))
+                }
         }
     }
 
@@ -1169,6 +1267,26 @@ extension SQLiteLibraryStore: LyricsStore {
                 WHERE track.id = ?
                 """, arguments: [trackID.uuidString]).map { row in
                 Lyrics(text: row["text"], synced: row["kind"] == "lrc")
+            }
+        }
+    }
+}
+
+// MARK: - Album histories
+
+extension SQLiteLibraryStore: AlbumHistoryStore {
+    /// The history found for `key`. A record with a history in two watched
+    /// roots shows the first by path, so the answer does not change from one
+    /// call to the next.
+    public func albumHistory(for key: Album.Key) async throws -> AlbumHistory? {
+        try await pool.read { db in
+            try Row.fetchOne(db, sql: """
+                SELECT * FROM albumHistory
+                WHERE albumArtist = ? AND albumTitle = ? AND albumYear IS ?
+                ORDER BY path LIMIT 1
+                """, arguments: [key.albumArtist, key.title, key.year]).map { row in
+                AlbumHistory(text: row["text"],
+                             updatedAt: Date(timeIntervalSince1970: row["updatedAt"]))
             }
         }
     }

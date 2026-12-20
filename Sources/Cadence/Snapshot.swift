@@ -172,6 +172,17 @@ enum Snapshot {
             open(container, album: "Sound of the Slow Hours", year: 2023)
         },
 
+        // The album's history unfolded, under the tracklist.
+        Shot(name: "04d-album-history",
+             size: CGSize(width: Tokens.Layout.defaultWindow.width, height: 1900)) { container in
+            open(container, album: "Sound of the Slow Hours", year: 2023)
+            if let album = container.model.albums.first(where: {
+                $0.title == "Sound of the Slow Hours" && $0.year == 2023
+            }) {
+                container.model.expandedAlbumHistory = album.key
+            }
+        },
+
         // Three discs. A flat track list gets this wrong.
         Shot(name: "05-album-box-set", size: Tokens.Layout.defaultWindow) { container in
             open(container, album: "The Complete Aldeburgh Recordings")

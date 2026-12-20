@@ -125,6 +125,9 @@ struct AlbumItem: Encodable, Sendable {
     var genre: String?
     /// Present on `getAlbum`, absent in lists.
     var song: [SongItem]?
+    /// Cadence's own, on `getAlbum`: true when the album has a history to
+    /// fetch with `getCadenceAlbumHistory`, absent when it has none.
+    var cadenceHasHistory: Bool?
 
     init(_ summary: SQLiteLibraryStore.AlbumSummary) {
         id = summary.key.stableID
@@ -386,6 +389,14 @@ struct CatalogRulesItem: Encodable, Sendable {
 /// Cadence's own `getCadenceMemories`: every memory, newest first. A memory
 /// is about an album, or a song on one; the song is named by its title and
 /// artist, since a memory outlives the file it was written beside.
+/// One album's `history.md`, as written: front matter and Markdown. The
+/// client parses it; the server only passes it on.
+struct AlbumHistoryItem: Encodable, Sendable {
+    var albumId: String
+    var text: String
+    var changed: String
+}
+
 struct Memories: Encodable, Sendable {
     var memory: [MemoryItem]
 }
