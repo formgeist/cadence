@@ -1,3 +1,4 @@
+import CoreImage
 import SwiftUI
 import CadenceDesign
 import CadenceCore
@@ -11,6 +12,24 @@ struct ImmersiveView: View {
     @Environment(ArtworkLoader.self) private var artworkLoader
 
     @State private var isHovering = false
+    /// Ties the large artwork on the stage to the small one beside the
+    /// caption, so switching lyrics on moves one picture rather than fading
+    /// one out and another in.
+    @Namespace private var artworkSpace
+    /// The playing song's lyrics, nil for a song with none.
+    @State private var lyrics: Lyrics?
+
+    private struct LyricsLoad: Equatable {
+        var track: Track.ID
+        var revision: Int
+    }
+
+    /// The lyrics to set beside the artwork: only when they are switched on
+    /// and the song has some.
+    private var shownLyrics: (track: Track, lyrics: Lyrics)? {
+        guard model.showsLyrics, let lyrics, let track = playback.currentTrack else { return nil }
+        return (track, lyrics)
+    }
 
     private var bloom: (primary: Color, secondary: Color) {
         artworkLoader.bloomColors(for: playback.currentTrack?.artworkID)
@@ -39,8 +58,19 @@ struct ImmersiveView: View {
         // which would otherwise leave this view showing an empty artwork
         // frame over nothing to play. The library is already live behind it.
         .onChange(of: playback.currentTrack?.id) { _, id in
+            lyrics = nil
             if id == nil { model.isImmersive = false }
         }
+        // Again for each song, and again when the library changes: a rescan
+        // may have found, changed or lost the file.
+        .task(id: playback.currentTrack.map {
+            LyricsLoad(track: $0.id, revision: model.libraryGeneration)
+        }) {
+            guard let track = playback.currentTrack else { return }
+            let loaded = await model.lyrics(for: track)
+            if loaded != lyrics { lyrics = loaded }
+        }
+        .animation(.spring(duration: 0.55, bounce: 0.12), value: shownLyrics != nil)
     }
 
     private var backgroundLayer: some View {
@@ -54,8 +84,60 @@ struct ImmersiveView: View {
                 startPoint: .top, endPoint: .bottom
             )
             AmbientBloom(primary: bloom.primary, secondary: bloom.secondary)
+            if shownLyrics != nil {
+                coverWash
+                    .transition(.opacity)
+            }
         }
         .ignoresSafeArea()
+    }
+
+    /// With lyrics on, the cover is only a thumbnail, so the room takes its
+    /// look from it instead: the cover washed out to soft fields of its own
+    /// colours, as a car's now-playing screen does, and dimmed so the words
+    /// stay the brightest thing on screen, most of all at the top and bottom
+    /// edges where the controls are. A new song's wash fades in over
+    /// the old one.
+    private var coverWash: some View {
+        let id = playback.currentTrack?.artworkID
+        let source = artworkLoader.image(for: id, size: 600)
+        return Color.clear
+            // An overlay, so the filled image never feeds its size back into
+            // the layout and pushes the rest of the view off the window.
+            .overlay {
+                if let wash = source.flatMap(CoverWash.make) {
+                    ZStack {
+                        Image(decorative: wash.image, scale: 1)
+                            .resizable()
+                            .interpolation(.high)
+                            .scaledToFill()
+                        // A light cover makes a light wash, and the dim lyric
+                        // lines vanish into it, so the brighter the wash the
+                        // more it is darkened: a near-white cover is dimmed
+                        // to about three quarters, a dark one barely at all.
+                        Color.black.opacity(0.3 + 0.48 * wash.luminance)
+                    }
+                    .id(id)
+                    .transition(.opacity)
+                }
+            }
+            // Darker again behind the top bar and the caption and transport
+            // controls, so their text stays readable on a bright cover; the
+            // middle, where the lyrics sit, keeps the cover's colour.
+            .overlay {
+                LinearGradient(
+                    stops: [
+                        .init(color: .black.opacity(0.55), location: 0),
+                        .init(color: .black.opacity(0), location: 0.16),
+                        .init(color: .black.opacity(0), location: 0.5),
+                        .init(color: .black.opacity(0.72), location: 1),
+                    ],
+                    startPoint: .top, endPoint: .bottom)
+            }
+            .clipped()
+            .animation(.easeInOut(duration: 0.6), value: id)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
     }
 
     private var topBar: some View {
@@ -63,6 +145,9 @@ struct ImmersiveView: View {
             TrafficLightSpacer()
             Wordmark(isPlaying: playback.isPlaying)
             Spacer()
+            if lyrics != nil {
+                LyricsToggle(isOn: Bindable(model).showsLyrics)
+            }
             Button { model.isImmersive = false } label: {
                 Text("Close")
                     .font(Tokens.Typography.sans(13, .semibold))
@@ -89,28 +174,48 @@ struct ImmersiveView: View {
     /// window's bottom edge, without ever nudging the artwork. The artwork
     /// still shrinks below its usual 540pt when the window itself is tight,
     /// rather than overflowing into the reserved band space.
+    ///
+    /// With lyrics on, the words take the stage and the artwork moves down
+    /// beside the song's name (see `trackCaption`).
     private var stage: some View {
         GeometryReader { geometry in
-            let side = min(
-                Tokens.Layout.immersiveArt,
-                geometry.size.width - 48,
-                geometry.size.height - 48)
-
-            ArtworkView(
-                artworkID: playback.currentTrack?.artworkID,
-                caption: "ALBUM ARTWORK\n1400 × 1400",
-                captionSize: 11,
-                stripe: 10,
-                displaySize: 600,
-                accessibilityLabel: playback.currentTrack.map {
-                    "Artwork for \($0.albumTitle)"
-                }
-            )
-            .frame(width: side, height: side)
-            .shadow(color: .black.opacity(0.72), radius: 55, y: 30)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            if let shownLyrics {
+                NowPlayingLyrics(track: shownLyrics.track, lyrics: shownLyrics.lyrics)
+                    .frame(maxWidth: 680)
+                    .padding(.horizontal, 56)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .transition(.opacity)
+            } else {
+                let side = min(
+                    Tokens.Layout.immersiveArt,
+                    geometry.size.width - 48,
+                    geometry.size.height - 48)
+                artwork(side: side, shadow: 55)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
         }
         .padding(.bottom, Tokens.Layout.immersiveBandHeight)
+    }
+
+    /// The cover, large on the stage or small beside the caption. Either way
+    /// it is the same picture to `artworkSpace`, so it glides between them.
+    private func artwork(side: CGFloat, shadow: CGFloat) -> some View {
+        ArtworkView(
+            artworkID: playback.currentTrack?.artworkID,
+            caption: "ALBUM ARTWORK\n1400 × 1400",
+            captionSize: 11,
+            stripe: 10,
+            displaySize: 600,
+            accessibilityLabel: playback.currentTrack.map {
+                "Artwork for \($0.albumTitle)"
+            }
+        )
+        .frame(width: side, height: side)
+        .matchedGeometryEffect(id: "artwork", in: artworkSpace)
+        .shadow(color: .black.opacity(0.72), radius: shadow, y: shadow * 0.55)
+        // No fade: the cover leaving goes at once and the one arriving starts
+        // where it was, so one picture moves rather than two crossing.
+        .transition(.identity)
     }
 
     /// Anchored to the window's bottom edge as its own `ZStack` layer
@@ -157,7 +262,18 @@ struct ImmersiveView: View {
         }
     }
 
+    /// With lyrics on, the artwork sits at the caption's left, level with
+    /// the song's name.
     private func trackCaption(_ track: Track) -> some View {
+        HStack(alignment: .bottom, spacing: 22) {
+            if shownLyrics != nil {
+                artwork(side: 132, shadow: 22)
+            }
+            trackText(track)
+        }
+    }
+
+    private func trackText(_ track: Track) -> some View {
         VStack(alignment: .leading, spacing: 9) {
             SectionLabel("Playing now", size: 10, color: Tokens.Palette.accent)
             InlineLink(text: track.title, font: Tokens.Typography.immersiveTitle,
@@ -241,6 +357,42 @@ struct ImmersiveView: View {
     }
 }
 
+/// The top bar's lyrics switch: one glyph in the same well as the album
+/// pages' list/grid switch, lit while the lyrics are showing.
+private struct LyricsToggle: View {
+    @Binding var isOn: Bool
+    @State private var isHovering = false
+
+    var body: some View {
+        Button { isOn.toggle() } label: {
+            CadenceIcon("quote.bubble", size: 13)
+                .foregroundStyle(isOn || isHovering
+                                 ? Tokens.Palette.textPrimary
+                                 : Tokens.Palette.textSecondary)
+                .frame(width: 34, height: 28)
+                .background {
+                    RoundedRectangle(cornerRadius: Tokens.Radius.control, style: .continuous)
+                        .fill(isOn ? Tokens.Palette.navActive : .clear)
+                }
+                .padding(2)
+                .background {
+                    RoundedRectangle(cornerRadius: Tokens.Radius.card, style: .continuous)
+                        .fill(Tokens.Palette.fieldBackground)
+                }
+                .overlay {
+                    RoundedRectangle(cornerRadius: Tokens.Radius.card, style: .continuous)
+                        .strokeBorder(Tokens.Palette.fieldBorder, lineWidth: 1)
+                }
+                .contentShape(Rectangle())
+        }
+        .plainControl()
+        .animatedHover($isHovering)
+        .help(isOn ? "Hide Lyrics" : "Show Lyrics")
+        .accessibilityLabel("Lyrics")
+        .accessibilityAddTraits(isOn ? [.isButton, .isSelected] : .isButton)
+    }
+}
+
 /// Two soft, slowly drifting glows lifted from the corners of the current
 /// cover, blurred into the immersive background — the room's light shifts
 /// with the track instead of staying the same flat gradient for every album.
@@ -279,5 +431,58 @@ private struct AmbientBloom: View {
                 drift = true
             }
         }
+    }
+}
+
+/// The cover blurred far past recognition, baked into a small bitmap once
+/// per cover rather than blurred live each frame. Drawn small and scaled up,
+/// so the result is only colour and light, with no shapes left in it.
+@MainActor
+private enum CoverWash {
+    /// The wash, and how light it is on average, 0 for black to 1 for white.
+    final class Wash {
+        let image: CGImage
+        let luminance: Double
+        init(image: CGImage, luminance: Double) {
+            self.image = image
+            self.luminance = luminance
+        }
+    }
+
+    private static let cache = NSCache<NSImage, Wash>()
+    private static let context = CIContext(options: [.useSoftwareRenderer: false])
+
+    static func make(from cover: NSImage) -> Wash? {
+        if let hit = cache.object(forKey: cover) { return hit }
+        guard let cg = cover.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return nil }
+        let side: CGFloat = 64
+        var image = CIImage(cgImage: cg)
+        image = image.transformed(by: CGAffineTransform(
+            scaleX: side / image.extent.width, y: side / image.extent.height))
+        let extent = image.extent
+        image = image.clampedToExtent()
+            .applyingGaussianBlur(sigma: 9)
+            .applyingFilter("CIColorControls", parameters: [
+                kCIInputSaturationKey: 1.35,
+                kCIInputBrightnessKey: -0.04,
+            ])
+            .cropped(to: extent)
+        guard let out = context.createCGImage(image, from: extent) else { return nil }
+        let wash = Wash(image: out, luminance: luminance(of: image, in: extent))
+        cache.setObject(wash, forKey: cover)
+        return wash
+    }
+
+    /// Rec. 709 luma of the average colour, from a single averaged pixel.
+    private static func luminance(of image: CIImage, in extent: CGRect) -> Double {
+        let average = image.applyingFilter("CIAreaAverage", parameters: [
+            kCIInputExtentKey: CIVector(cgRect: extent),
+        ])
+        var pixel = [UInt8](repeating: 0, count: 4)
+        context.render(average, toBitmap: &pixel, rowBytes: 4,
+                       bounds: CGRect(x: 0, y: 0, width: 1, height: 1),
+                       format: .RGBA8, colorSpace: CGColorSpaceCreateDeviceRGB())
+        let (r, g, b) = (Double(pixel[0]), Double(pixel[1]), Double(pixel[2]))
+        return (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255
     }
 }
