@@ -16,18 +16,26 @@ struct ImmersiveView: View {
     /// caption, so switching lyrics on moves one picture rather than fading
     /// one out and another in.
     @Namespace private var artworkSpace
-    /// The playing song's lyrics, nil for a song with none.
+    /// The lyrics last loaded, nil for a song with none, and the song they
+    /// were loaded for. They stay while the next song's load, so lyrics mode
+    /// holds across a change of song rather than dropping back to the large
+    /// cover and moving it down again.
     @State private var lyrics: Lyrics?
+    @State private var lyricsTrack: Track.ID?
 
     private struct LyricsLoad: Equatable {
         var track: Track.ID
         var revision: Int
     }
 
-    /// The lyrics to set beside the artwork: only when they are switched on
-    /// and the song has some.
+    /// Lyrics are switched on and the song has some, or the last one did,
+    /// while this one's load.
+    private var lyricsMode: Bool { model.showsLyrics && lyrics != nil }
+
+    /// The playing song's own lyrics, for the stage: nil while they load.
     private var shownLyrics: (track: Track, lyrics: Lyrics)? {
-        guard model.showsLyrics, let lyrics, let track = playback.currentTrack else { return nil }
+        guard lyricsMode, let lyrics, let track = playback.currentTrack,
+              lyricsTrack == track.id else { return nil }
         return (track, lyrics)
     }
 
@@ -58,7 +66,6 @@ struct ImmersiveView: View {
         // which would otherwise leave this view showing an empty artwork
         // frame over nothing to play. The library is already live behind it.
         .onChange(of: playback.currentTrack?.id) { _, id in
-            lyrics = nil
             if id == nil { model.isImmersive = false }
         }
         // Again for each song, and again when the library changes: a rescan
@@ -68,9 +75,11 @@ struct ImmersiveView: View {
         }) {
             guard let track = playback.currentTrack else { return }
             let loaded = await model.lyrics(for: track)
+            guard !Task.isCancelled else { return }
             if loaded != lyrics { lyrics = loaded }
+            lyricsTrack = track.id
         }
-        .animation(.spring(duration: 0.55, bounce: 0.12), value: shownLyrics != nil)
+        .animation(.spring(duration: 0.55, bounce: 0.12), value: lyricsMode)
     }
 
     private var backgroundLayer: some View {
@@ -84,7 +93,7 @@ struct ImmersiveView: View {
                 startPoint: .top, endPoint: .bottom
             )
             AmbientBloom(primary: bloom.primary, secondary: bloom.secondary)
-            if shownLyrics != nil {
+            if lyricsMode {
                 coverWash
                     .transition(.opacity)
             }
@@ -179,12 +188,18 @@ struct ImmersiveView: View {
     /// beside the song's name (see `trackCaption`).
     private var stage: some View {
         GeometryReader { geometry in
-            if let shownLyrics {
-                NowPlayingLyrics(track: shownLyrics.track, lyrics: shownLyrics.lyrics)
-                    .frame(maxWidth: 680)
-                    .padding(.horizontal, 56)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .transition(.opacity)
+            if lyricsMode {
+                Group {
+                    // Empty while the next song's lyrics load.
+                    if let shownLyrics {
+                        NowPlayingLyrics(track: shownLyrics.track, lyrics: shownLyrics.lyrics)
+                            .transition(.opacity)
+                    }
+                }
+                .frame(maxWidth: 680)
+                .padding(.horizontal, 56)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .transition(.opacity)
             } else {
                 let side = min(
                     Tokens.Layout.immersiveArt,
@@ -266,7 +281,7 @@ struct ImmersiveView: View {
     /// the song's name.
     private func trackCaption(_ track: Track) -> some View {
         HStack(alignment: .bottom, spacing: 22) {
-            if shownLyrics != nil {
+            if lyricsMode {
                 artwork(side: 132, shadow: 22)
             }
             trackText(track)
