@@ -16,7 +16,7 @@ uses, is described under [The client](#the-client).
 |---|
 | HTTP request parser |
 | OpenSubsonic response envelope and error codes |
-| Per-device API keys, stored hashed, revocable; pairing by QR token; rate and stream limits |
+| Per-device API keys, stored hashed, revocable; pairing by QR token, or through an already paired device (`getCadenceDeviceClaim`); rate and stream limits |
 | Self-signed certificate, keychain identity, TLS 1.3 listener, Bonjour |
 | Sharing in Preferences: switch, QR code, paired devices, title-bar indicator |
 | `ping`, `getOpenSubsonicExtensions` |
@@ -414,6 +414,116 @@ fails to connect, loudly, and cannot be fooled quietly.
 identities being made at the same moment made key generation fail. The tests
 make real keys in the user's login keychain, under tags of their own, and
 delete them; an interrupted test run can leave one behind.
+
+## Pairing a second device from a paired one
+
+An Apple TV has no camera, so it cannot scan the Mac's QR code, and typed
+codes stay off. Instead the TV shows a QR code of its own and a device that
+is already paired scans it and vouches for it. Extension
+`cadenceDeviceClaims`, version 1. Decided 2026-12-22.
+
+**Three parties, one secret.** The TV makes a 256-bit secret `S` (43
+characters of URL-safe base64) and shows it with the name it wants, as a
+`DeviceClaim` (in CadenceCore):
+
+```
+cadence://claim?v=1&secret=<S>&name=Living%20Room
+```
+
+**The user approves on the Mac.** A paired device alone cannot add another:
+every claim waits for a yes from the person at the Mac (decided 2026-12-22,
+after the open question under "What this does not do" below). Nothing about
+a claim works until then.
+
+**1. The paired device vouches.** `getCadenceDeviceClaim?secret=<S>&name=<name>`,
+with its API key, like any other endpoint. Any paired device may, edit
+permission or not. The Mac keeps the claim in memory only, for 5 minutes, and
+answers `{"cadenceDeviceClaim": {"claim": "<id>", "expires": "<ISO 8601>"}}`.
+`id` is the lowercase hex SHA-256 of `"cadence-claim/1/id\0" + S`: it names the
+claim without revealing `S`. No device exists yet. A claim that is not a
+secret, or a ninth claim while eight wait, is refused with error 10 and
+counts as a failed attempt for the throttle. Vouching again for the same
+secret changes nothing and asks nothing more. As soon as the claim is held
+the Mac asks its user: *Let “Living Room” use your library? “Casper's iPhone”
+asked to add it.* It names the new device and the device that vouched, both
+cleaned as any device name is. The default button is Don't Allow, so Return
+alone never lets a device in. The user has 60 seconds; a No, or no answer,
+drops the claim, and the question is taken away. `DeviceClaims` is built with
+the question as a required argument, so a server cannot be made that skips
+it, and the Mac app answers No when nothing is there to ask. It is a `GET`, as
+`getDownloadToken` is: it changes nothing that is kept on disk.
+
+**2. The TV finds the Mac** by Bonjour (`_cadence._tcp`) and connects,
+accepting whatever certificate it is shown and noting its fingerprint `F`
+(SHA-256 of the DER, lowercase hex). It has nothing to check it against yet,
+so it sends nothing secret:
+
+```
+POST /pair/claim/proof
+Content-Type: application/json
+
+{"claim": "<id>", "nonce": "<16–64 random bytes, base64url>"}
+```
+
+While the user has not answered, the Mac answers 202
+`{"status": "awaiting_approval"}`, which is not counted as a failure, and the
+TV asks again every couple of seconds (`RemoteDeviceClaim.pair` does, for up
+to 90 seconds, and can tell the app so it shows "Approve on your Mac"). Once
+the user has allowed it, the Mac answers `{"proof": "<base64url>"}`, where `proof` is
+`HMAC-SHA256(key: S, "cadence-claim/1/server\0" + nonce + "\0" + F_mac)` and
+`F_mac` is the fingerprint of the certificate this server is using. The TV
+computes the same with the `F` it saw and compares in constant time. Only
+the Mac the phone vouched for knows `S`, and a server relaying to the real
+Mac shows a different certificate, so an impostor and a relay both fail
+here, before the TV sends anything it could use. The TV stops, and reports
+`RemoteError.untrustedServer`. The request spends nothing.
+
+**3. The TV redeems.** It pins `F` and sends
+
+```
+POST /pair/claim/redeem
+
+{"claim": "<id>", "nonce": "<same>", "confirmation": "<base64url>"}
+```
+
+where `confirmation` is `HMAC-SHA256(S, "cadence-claim/1/device\0" + nonce + "\0" + F)`.
+The labels differ, so neither HMAC can be replayed as the other. The Mac
+checks it against its own fingerprint, spends the claim, pairs a device
+with the claimed name (cleaned as any name is) and answers exactly as
+`POST /pair` does, key included. Every refusal is the same 403
+`{"error": "pairing_failed"}` for both POSTs: unknown, expired, used and wrong
+alike. Both are exactly-JSON, 1 KB, and `POST` only, as `/pair` is, and each
+refusal counts for the address's throttle.
+
+| Rule | Value |
+|---|---|
+| The user allows it on the Mac | Required; No and no answer (60 s) drop the claim |
+| Claims are held in memory | A restart of sharing forgets them |
+| A claim works once | The check and the spending happen with nothing awaited between them |
+| A claim expires | After 5 minutes |
+| Wrong confirmations | 5, then the claim is cancelled |
+| Claims waiting at once | 8 |
+| `S` leaves the TV | Only in the QR code, seen by the phone, and from the phone to the Mac over its pinned connection |
+
+**What this does not do.** A stolen key can still ask: it can make the Mac
+show the question, and a user who says yes to a device they do not know has
+let it in. That is why the question names both devices and defaults to No.
+The Mac's Preferences lists every device by name and last seen, and the user
+prunes it. A typed code still pairs nothing.
+
+**Older Macs.** They route neither the endpoint nor the paths, and do not
+advertise `cadenceDeviceClaims`. `getCadenceDeviceClaim` answers "Unknown
+endpoint.", which `RemoteLibraryClient.authorize(_:)` turns into
+`.newerServerNeeded`; the two paths answer 404, which
+`RemoteDeviceClaim.pair` turns into the same. A claim has no id prefix in
+`WireID`: it names no library object and never appears in a library answer.
+
+**The client.** `RemoteLibraryClient.authorize(_:)` is the phone's half and
+`RemoteDeviceClaim.pair(_:host:port:serverName:)` the TV's. The proof
+arithmetic is shared in `DeviceClaimProof` so the two sides cannot disagree
+on what is signed. `DeviceClaims` is the server's half, handed to
+`LibraryServer` with the identity's fingerprint and the question to ask; a server given none behaves
+as an older Mac.
 
 ## Being found on the network
 

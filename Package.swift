@@ -9,7 +9,7 @@ let package = Package(
     // phone. What only the Mac needs (FSEvents, the TLS identity store) is
     // behind `#if os(macOS)`. The app and CadenceAudio are macOS-only. The
     // string form is because `.v26` needs tools 6.2.
-    platforms: [.macOS(.v14), .iOS("26.0")],
+    platforms: [.macOS(.v14), .iOS("26.0"), .tvOS("26.0")],
     products: [
         .library(name: "CadenceCore", targets: ["CadenceCore"]),
         .library(name: "CadenceLibrary", targets: ["CadenceLibrary"]),

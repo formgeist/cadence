@@ -54,6 +54,25 @@ struct RemoteLibraryStoreTests {
         }
     }
 
+    @Test("A device paired through a paired one reads the same library")
+    func pairedThroughAnotherDevice() async throws {
+        try await withServer { server in
+            try await addCompilation(to: server)
+            let claim = DeviceClaim.make(name: "Living Room")
+            try await server.pair().authorize(claim)
+            let credentials = try await RemoteDeviceClaim.pair(
+                claim, host: "127.0.0.1", port: server.port, serverName: "Test Mac")
+
+            let tv = RemoteLibraryStore(client: RemoteLibraryClient(credentials: credentials))
+            let macTracks = try await server.store.allTracks()
+            #expect(Set(try await tv.allTracks().map(\.id)) == Set(macTracks.map(\.id)))
+            // It is its own device: revoking the phone leaves it paired.
+            let phone = try #require(await server.devices.all().first { $0.name == "Test Phone" })
+            try await server.devices.revoke(phone.id)
+            #expect(try await tv.allTracks().count == macTracks.count)
+        }
+    }
+
     @Test("A track's ReplayGain comes across, and an untagged one stays untagged")
     func replayGain() async throws {
         try await withServer { server in

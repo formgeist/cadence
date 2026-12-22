@@ -77,6 +77,17 @@ actor LiveSharingBackend: SharingBackend {
     private var listener: HTTPListener?
     private var pairing: PairingSession?
     private var editHandler: (@Sendable (LibraryChange, _ notice: String) async -> Void)?
+    private var claimHandler: (@Sendable (DeviceClaims.Request) async -> Bool)?
+
+    /// Who asks the user whether a device that a paired one vouched for may
+    /// pair. With no one to ask, the answer is no: nothing pairs unseen.
+    func onDeviceClaim(_ handler: @escaping @Sendable (DeviceClaims.Request) async -> Bool) {
+        claimHandler = handler
+    }
+
+    private func askAboutClaim(_ request: DeviceClaims.Request) async -> Bool {
+        await claimHandler?(request) ?? false
+    }
 
     /// Who hears about edits paired devices make: the app, which re-reads
     /// what changed and says who changed it.
@@ -130,6 +141,8 @@ actor LiveSharingBackend: SharingBackend {
         let server = LibraryServer(
             configuration: .init(serverVersion: serverVersion),
             authenticator: devices, library: library, artwork: artwork, pairing: session,
+            claims: DeviceClaims(devices: devices, fingerprint: identity.fingerprint,
+                                 approval: { [weak self] in await self?.askAboutClaim($0) ?? false }),
             onChange: { [weak self] change, device in await self?.edited(change, by: device) })
 
         func open(on port: UInt16?) async throws -> (HTTPListener, UInt16) {

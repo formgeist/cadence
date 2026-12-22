@@ -1,3 +1,4 @@
+#if !os(tvOS)
 import SwiftUI
 
 // MARK: - Geometry
@@ -1560,3 +1561,4 @@ private struct SpineFace: View {
     }
 }
 
+#endif
