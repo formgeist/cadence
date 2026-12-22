@@ -12,8 +12,9 @@ import CadenceLibrary
 /// only, JSON only, and only for a device the user has allowed to edit. It
 /// changes playlists, folders, likes, memories and catalogs, through
 /// `LibraryEditor`, and nothing else; the Subsonic write endpoints are not
-/// routed at all. The other request that changes something is `POST /pair`,
-/// which can add a paired device and nothing else.
+/// routed at all. The other requests that change something are `POST /pair`
+/// and `POST /pair/claim/redeem`, which can add a paired device and nothing
+/// else.
 public struct LibraryServer: Sendable {
 
     public struct Configuration: Sendable {
@@ -42,6 +43,7 @@ public struct LibraryServer: Sendable {
     private let authenticator: any Authenticator
     private let endpoints: LibraryEndpoints
     private let pairing: PairingSession?
+    private let claims: DeviceClaims?
     private let throttle: FailureThrottle
     private let tokens: DownloadTokens
     private let editor: LibraryEditor
@@ -53,11 +55,12 @@ public struct LibraryServer: Sendable {
     /// can re-read what changed.
     public init(configuration: Configuration, authenticator: any Authenticator,
                 library: SQLiteLibraryStore, artwork: DiskArtworkStore? = nil,
-                pairing: PairingSession? = nil,
+                pairing: PairingSession? = nil, claims: DeviceClaims? = nil,
                 onChange: (@Sendable (LibraryChange, PairedDevice.ID) async -> Void)? = nil) {
         self.configuration = configuration
         self.authenticator = authenticator
         self.pairing = pairing
+        self.claims = claims
         endpoints = LibraryEndpoints(library: library, artwork: artwork)
         editor = LibraryEditor(library: library, now: configuration.now, onChange: onChange)
         throttle = FailureThrottle(
@@ -112,6 +115,9 @@ public struct LibraryServer: Sendable {
         /// background, so the API key stays out of the system's copy of the
         /// request. See `DownloadTokens`.
         case getDownloadToken
+        /// Cadence's own: a paired device vouches for a new one, such as an
+        /// Apple TV, that is showing a QR code. See `DeviceClaims`.
+        case getCadenceDeviceClaim
 
         /// The one endpoint a client may call before it has a key: it is how
         /// a client learns which ways of signing in the server offers.
@@ -127,6 +133,8 @@ public struct LibraryServer: Sendable {
         }
 
         if request.path == "/pair" { return await pair(request) }
+        if request.path == Self.claimProofPath { return await claimProof(request) }
+        if request.path == Self.claimRedeemPath { return await claimRedeem(request) }
         // Edits are `POST` to their own path, exactly. Everything else is the
         // library, which is read with `GET` and `HEAD` and nothing more.
         if request.path == Self.editsPath {
@@ -141,7 +149,8 @@ public struct LibraryServer: Sendable {
         guard request.path.hasPrefix("/rest/") else { return .empty(.notFound) }
         var name = String(request.path.dropFirst("/rest/".count))
         if name.hasSuffix(".view") { name.removeLast(".view".count) }
-        guard let endpoint = Endpoint(rawValue: name) else {
+        guard let endpoint = Endpoint(rawValue: name),
+              endpoint != .getCadenceDeviceClaim || claims != nil else {
             return failure(.generic, "Unknown endpoint.", status: .notFound)
         }
         // Reached here only as `/rest/applyCadenceEdits.view`, by `GET`.
@@ -173,14 +182,15 @@ public struct LibraryServer: Sendable {
                                             ("cadenceCanEdit", canEdit)],
                                            serverVersion: configuration.serverVersion).httpResponse()
             case .getOpenSubsonicExtensions:
-                return ok("openSubsonicExtensions",
-                          [Extension(name: "apiKeyAuthentication", versions: [1]),
+                var extensions = [Extension(name: "apiKeyAuthentication", versions: [1]),
                            Extension(name: "cadenceDownloadTokens", versions: [1]),
                            Extension(name: "cadenceCatalogs", versions: [1]),
                            Extension(name: "cadenceMemories", versions: [1]),
                            Extension(name: "cadenceAlbumHistory", versions: [1]),
                            Extension(name: "cadenceEdits", versions: [1]),
-                           Extension(name: "songLyrics", versions: [1])])
+                           Extension(name: "songLyrics", versions: [1])]
+                if claims != nil { extensions.append(Extension(name: "cadenceDeviceClaims", versions: [1])) }
+                return ok("openSubsonicExtensions", extensions)
             case .getMusicFolders:
                 return ok("musicFolders", endpoints.musicFolders())
             case .getArtists:
@@ -226,6 +236,21 @@ public struct LibraryServer: Sendable {
                     // the device sends the rest again later.
                     return failure(.generic, "The library could not be changed.")
                 }
+            case .getCadenceDeviceClaim:
+                guard let claims, let secret = request.parameter("secret") else {
+                    throw EndpointFailure.missing("secret")
+                }
+                guard let name = request.parameter("name"), !name.isEmpty else {
+                    throw EndpointFailure.missing("name")
+                }
+                guard let authorized = await claims.authorize(secret: secret, name: name) else {
+                    // Not a secret, or too many devices waiting for a key.
+                    noteFailure(request)
+                    return failure(.missingParameter, "This device claim cannot be accepted now.")
+                }
+                return ok("cadenceDeviceClaim", DeviceClaimAnswer(
+                    claim: authorized.claim,
+                    expires: authorized.expiresAt.formatted(.iso8601)))
             case .getDownloadToken:
                 // Only for a song that exists, so a token is never issued for
                 // an id nothing answers to.
@@ -319,6 +344,60 @@ public struct LibraryServer: Sendable {
             cadenceProtocolVersion: SubsonicResponse.cadenceProtocolVersion))
     }
 
+    // MARK: - Claiming a device
+
+    static let claimProofPath = "/pair/claim/proof"
+    static let claimRedeemPath = "/pair/claim/redeem"
+
+    private struct ClaimProofRequest: Decodable {
+        var claim: String
+        var nonce: String
+    }
+
+    private struct ClaimRedeemRequest: Decodable {
+        var claim: String
+        var nonce: String
+        var confirmation: String
+    }
+
+    /// `POST /pair/claim/proof`: shows a device that holds a claim's secret
+    /// that this is the Mac the claim was made for. Sends no key, and spends
+    /// nothing. Without a key, like `/pair`.
+    private func claimProof(_ request: HTTPRequest) async -> HTTPResponse {
+        guard let claims else { return .empty(.notFound) }
+        guard request.method == .post else { return .empty(.methodNotAllowed) }
+        guard Self.isJSON(request) else { return .empty(.unsupportedMediaType) }
+        guard let body = try? JSONDecoder().decode(ClaimProofRequest.self, from: request.body) else {
+            return .empty(.badRequest)
+        }
+        guard let proof = await claims.proof(claim: body.claim, nonce: body.nonce) else {
+            noteFailure(request)
+            return Self.json(.forbidden, ["error": "pairing_failed"])
+        }
+        return Self.json(.ok, ["proof": proof])
+    }
+
+    /// `POST /pair/claim/redeem`: trades a claim for a key, for a device that
+    /// has checked the proof. The answer is the one `POST /pair` gives.
+    private func claimRedeem(_ request: HTTPRequest) async -> HTTPResponse {
+        guard let claims else { return .empty(.notFound) }
+        guard request.method == .post else { return .empty(.methodNotAllowed) }
+        guard Self.isJSON(request) else { return .empty(.unsupportedMediaType) }
+        guard let body = try? JSONDecoder().decode(ClaimRedeemRequest.self, from: request.body) else {
+            return .empty(.badRequest)
+        }
+        guard let paired = await claims.redeem(
+            claim: body.claim, nonce: body.nonce, confirmation: body.confirmation) else {
+            noteFailure(request)
+            return Self.json(.forbidden, ["error": "pairing_failed"])
+        }
+        return Self.json(.ok, PairingResponse(
+            apiKey: paired.apiKey,
+            deviceId: paired.device.id.uuidString.lowercased(),
+            serverVersion: configuration.serverVersion,
+            cadenceProtocolVersion: SubsonicResponse.cadenceProtocolVersion))
+    }
+
     private static func isJSON(_ request: HTTPRequest) -> Bool {
         let contentType = request.headers["content-type"]?
             .split(separator: ";").first?.trimmingCharacters(in: .whitespaces).lowercased()
@@ -396,6 +475,12 @@ public struct LibraryServer: Sendable {
 
     private struct DownloadToken: Encodable, Sendable {
         var token: String
+        /// ISO 8601.
+        var expires: String
+    }
+
+    private struct DeviceClaimAnswer: Encodable, Sendable {
+        var claim: String
         /// ISO 8601.
         var expires: String
     }

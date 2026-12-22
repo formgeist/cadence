@@ -1,4 +1,5 @@
 import Foundation
+import CadenceCore
 
 /// A paired device's connection to a Mac's library: one typed method per
 /// endpoint the server offers.
@@ -318,6 +319,31 @@ public final class RemoteLibraryClient: Sendable {
     public func downloadToken(songID: String) async throws -> RemoteDownloadToken {
         try await payload("getDownloadToken", "downloadToken", [.init(name: "id", value: songID)],
                           cacheable: false)
+    }
+
+    // MARK: - Pairing another device
+
+    /// What the Mac says about a claim it accepted.
+    public struct DeviceClaimReceipt: Decodable, Sendable, Equatable {
+        /// The claim's id on the wire; the new device uses the same one.
+        public var claim: String
+        /// ISO 8601: when the Mac stops holding the claim.
+        public var expires: String
+    }
+
+    /// Vouches for a device that is showing `claim` as a QR code, such as an
+    /// Apple TV: the Mac holds the claim for a few minutes, and the device
+    /// can then trade it for its own key (`RemoteDeviceClaim`). Throws
+    /// `.newerServerNeeded` from a Mac too old to pair devices this way, and
+    /// `.server` when the Mac will not take another claim now.
+    @discardableResult
+    public func authorize(_ claim: DeviceClaim) async throws -> DeviceClaimReceipt {
+        try await Self.needingNewerServer {
+            try await payload("getCadenceDeviceClaim", "cadenceDeviceClaim",
+                              [.init(name: "secret", value: claim.secret),
+                               .init(name: "name", value: claim.name)],
+                              cacheable: false)
+        }
     }
 
     /// A `download` request signed with a download token instead of the API

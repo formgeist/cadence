@@ -130,6 +130,7 @@ actor LiveSharingBackend: SharingBackend {
         let server = LibraryServer(
             configuration: .init(serverVersion: serverVersion),
             authenticator: devices, library: library, artwork: artwork, pairing: session,
+            claims: DeviceClaims(devices: devices, fingerprint: identity.fingerprint),
             onChange: { [weak self] change, device in await self?.edited(change, by: device) })
 
         func open(on port: UInt16?) async throws -> (HTTPListener, UInt16) {

@@ -13,6 +13,7 @@ final class LiveServer: Sendable {
     let identity: ServerIdentity
     let devices: PairedDeviceStore
     let pairing: PairingSession
+    let claims: DeviceClaims
     let store: SQLiteLibraryStore
     let artwork: DiskArtworkStore
     let listener: HTTPListener
@@ -20,7 +21,9 @@ final class LiveServer: Sendable {
     /// The bytes of the one song's file.
     let audio: Data
 
-    init() async throws {
+    /// - Parameter supportsClaims: False stands in for a Mac from before
+    ///   devices could be paired by another device.
+    init(supportsClaims: Bool = true) async throws {
         let id = UUID().uuidString
         directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("cadence-remote-\(id)")
@@ -53,9 +56,11 @@ final class LiveServer: Sendable {
         artwork = try DiskArtworkStore(root: directory.appendingPathComponent("artwork"))
         devices = try PairedDeviceStore(fileURL: directory.appendingPathComponent("devices.json"))
         pairing = PairingSession(devices: devices)
+        claims = DeviceClaims(devices: devices, fingerprint: identity.fingerprint)
+        let offered = supportsClaims ? claims : nil
         let server = LibraryServer(configuration: .init(serverVersion: "9.8.7"),
                                    authenticator: devices, library: store, artwork: artwork,
-                                   pairing: pairing)
+                                   pairing: pairing, claims: offered)
         listener = try HTTPListener.tls(identity: identity, loopbackOnly: true,
                                         limits: LibraryServer.listenerLimits) {
             await server.respond(to: $0)
@@ -84,8 +89,9 @@ final class LiveServer: Sendable {
 
 /// Runs `body` against a fresh server, and removes it afterwards whatever
 /// happens.
-func withServer(_ body: (LiveServer) async throws -> Void) async throws {
-    let server = try await LiveServer()
+func withServer(supportsClaims: Bool = true,
+                _ body: (LiveServer) async throws -> Void) async throws {
+    let server = try await LiveServer(supportsClaims: supportsClaims)
     defer { server.stop() }
     try await body(server)
 }

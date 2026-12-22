@@ -73,7 +73,7 @@ public enum RemotePairing {
         var name: String
     }
 
-    private struct Response: Decodable {
+    struct Response: Decodable {
         var apiKey: String
         var deviceId: String
         var serverVersion: String
