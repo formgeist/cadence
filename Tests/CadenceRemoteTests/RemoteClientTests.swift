@@ -23,7 +23,9 @@ final class LiveServer: Sendable {
 
     /// - Parameter supportsClaims: False stands in for a Mac from before
     ///   devices could be paired by another device.
-    init(supportsClaims: Bool = true) async throws {
+    init(supportsClaims: Bool = true,
+         claimApproval: @escaping DeviceClaims.Approval = { _ in true },
+         claimApprovalTimeout: TimeInterval = 60) async throws {
         let id = UUID().uuidString
         directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("cadence-remote-\(id)")
@@ -56,7 +58,8 @@ final class LiveServer: Sendable {
         artwork = try DiskArtworkStore(root: directory.appendingPathComponent("artwork"))
         devices = try PairedDeviceStore(fileURL: directory.appendingPathComponent("devices.json"))
         pairing = PairingSession(devices: devices)
-        claims = DeviceClaims(devices: devices, fingerprint: identity.fingerprint)
+        claims = DeviceClaims(devices: devices, fingerprint: identity.fingerprint,
+                              approval: claimApproval, approvalTimeout: claimApprovalTimeout)
         let offered = supportsClaims ? claims : nil
         let server = LibraryServer(configuration: .init(serverVersion: "9.8.7"),
                                    authenticator: devices, library: store, artwork: artwork,
@@ -90,8 +93,11 @@ final class LiveServer: Sendable {
 /// Runs `body` against a fresh server, and removes it afterwards whatever
 /// happens.
 func withServer(supportsClaims: Bool = true,
+                claimApproval: @escaping DeviceClaims.Approval = { _ in true },
+                claimApprovalTimeout: TimeInterval = 60,
                 _ body: (LiveServer) async throws -> Void) async throws {
-    let server = try await LiveServer(supportsClaims: supportsClaims)
+    let server = try await LiveServer(supportsClaims: supportsClaims, claimApproval: claimApproval,
+                                      claimApprovalTimeout: claimApprovalTimeout)
     defer { server.stop() }
     try await body(server)
 }

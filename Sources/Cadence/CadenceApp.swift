@@ -257,6 +257,9 @@ final class AppContainer {
                         await model.applyChange(AppModel.LibraryParts(change.parts), notice: notice)
                     }
                 }
+                // A device that a paired one vouched for waits for the user
+                // here before it gets a key.
+                Task { await backend.onDeviceClaim { await DeviceClaimPrompt.ask($0) } }
                 agentsController = AgentAccessController(
                     library: store, model: model, settings: settings,
                     keychain: KeychainStore(service: AgentAccessController.keychainService))

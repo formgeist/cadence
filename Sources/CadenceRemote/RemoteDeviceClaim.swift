@@ -22,6 +22,10 @@ import Security
 ///    anything it could use.
 /// 3. Pin that fingerprint, and send the TV's own HMAC to trade the claim
 ///    for a key.
+///
+/// The Mac asks its user before it lets a claimed device in, so step 1 may
+/// be answered "awaiting approval" (202) for a while. `pair` asks again every
+/// couple of seconds until the user answers or `approvalTimeout` passes.
 public enum RemoteDeviceClaim {
 
     /// - Parameters:
@@ -33,7 +37,9 @@ public enum RemoteDeviceClaim {
     ///   `.newerServerNeeded` from a Mac without device claims.
     public static func pair(
         _ claim: DeviceClaim, host: String, port: UInt16, serverName: String,
-        timeout: TimeInterval = 15
+        timeout: TimeInterval = 15, approvalTimeout: TimeInterval = 90,
+        pollInterval: Duration = .seconds(2),
+        awaitingApproval: (@Sendable () -> Void)? = nil
     ) async throws -> RemoteCredentials {
         let id = DeviceClaimProof.claimID(secret: claim.secret)
         let nonce = DeviceClaimProof.makeNonce()
@@ -43,9 +49,20 @@ public enum RemoteDeviceClaim {
         // 1 and 2.
         let observer = ObservingSession(timeout: timeout)
         defer { observer.invalidate() }
-        let proofReply = try await send(
-            to: base.appending(path: "pair/claim/proof"),
-            ["claim": id, "nonce": nonce], using: observer.data(for:))
+        let waitUntil = Date().addingTimeInterval(approvalTimeout)
+        let proofReply: Data
+        var told = false
+        while true {
+            let (data, status) = try await post(
+                to: base.appending(path: "pair/claim/proof"),
+                ["claim": id, "nonce": nonce], using: observer.data(for:))
+            guard status == 202 else { proofReply = data; break }
+            // Still being asked on the Mac. A user who does not answer in
+            // time is the same as one who says no.
+            guard Date() < waitUntil else { throw RemoteError.pairingRefused }
+            if !told { told = true; awaitingApproval?() }
+            try await Task.sleep(for: pollInterval)
+        }
         guard let fingerprint = observer.fingerprint else { throw RemoteError.untrustedServer }
         guard let proof = try? JSONDecoder().decode(Proof.self, from: proofReply).proof,
               DeviceClaimProof.isValidServerProof(
@@ -58,7 +75,7 @@ public enum RemoteDeviceClaim {
         defer { pinned.invalidate() }
         let confirmation = DeviceClaimProof.deviceConfirmation(
             secret: claim.secret, nonce: nonce, fingerprint: fingerprint)
-        let reply = try await send(
+        let (reply, _) = try await post(
             to: base.appending(path: "pair/claim/redeem"),
             ["claim": id, "nonce": nonce, "confirmation": confirmation], using: pinned.data(for:))
         guard let paired = try? JSONDecoder().decode(RemotePairing.Response.self, from: reply),
@@ -73,17 +90,17 @@ public enum RemoteDeviceClaim {
 
     private struct Proof: Decodable { var proof: String }
 
-    private static func send(
+    private static func post(
         to url: URL, _ body: [String: String],
         using perform: (URLRequest) async throws -> (Data, HTTPURLResponse)
-    ) async throws -> Data {
+    ) async throws -> (Data, status: Int) {
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = try JSONEncoder().encode(body)
         let (data, response) = try await perform(request)
         switch response.statusCode {
-        case 200: return data
+        case 200, 202: return (data, response.statusCode)
         case 403: throw RemoteError.pairingRefused
         // A Mac from before device claims does not route the path at all.
         case 404: throw RemoteError.newerServerNeeded

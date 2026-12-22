@@ -243,7 +243,10 @@ public struct LibraryServer: Sendable {
                 guard let name = request.parameter("name"), !name.isEmpty else {
                     throw EndpointFailure.missing("name")
                 }
-                guard let authorized = await claims.authorize(secret: secret, name: name) else {
+                var voucher = "A paired device"
+                if let device, let known = await authenticator.name(of: device) { voucher = known }
+                guard let authorized = await claims.authorize(
+                    secret: secret, name: name, voucher: voucher) else {
                     // Not a secret, or too many devices waiting for a key.
                     noteFailure(request)
                     return failure(.missingParameter, "This device claim cannot be accepted now.")
@@ -370,11 +373,16 @@ public struct LibraryServer: Sendable {
         guard let body = try? JSONDecoder().decode(ClaimProofRequest.self, from: request.body) else {
             return .empty(.badRequest)
         }
-        guard let proof = await claims.proof(claim: body.claim, nonce: body.nonce) else {
+        switch await claims.proof(claim: body.claim, nonce: body.nonce) {
+        case .proof(let proof):
+            return Self.json(.ok, ["proof": proof])
+        case .awaitingApproval:
+            // Not a failure: the device is told to wait, and asks again.
+            return Self.json(.accepted, ["status": "awaiting_approval"])
+        case .refused:
             noteFailure(request)
             return Self.json(.forbidden, ["error": "pairing_failed"])
         }
-        return Self.json(.ok, ["proof": proof])
     }
 
     /// `POST /pair/claim/redeem`: trades a claim for a key, for a device that

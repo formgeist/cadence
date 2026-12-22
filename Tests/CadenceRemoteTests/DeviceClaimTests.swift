@@ -32,6 +32,123 @@ struct DeviceClaimTests {
         }
     }
 
+    /// The questions the Mac asked, and what it was told.
+    final class Asked: @unchecked Sendable {
+        private let lock = NSLock()
+        private var requests: [DeviceClaims.Request] = []
+        private(set) var cancelled = false
+        var all: [DeviceClaims.Request] { lock.withLock { requests } }
+        func note(_ request: DeviceClaims.Request) { lock.withLock { requests.append(request) } }
+        func noteCancelled() { lock.withLock { cancelled = true } }
+        var wasCancelled: Bool { lock.withLock { cancelled } }
+    }
+
+    @Test("The Mac asks, naming the new device and the one that vouched, and a yes lets it in")
+    func approved() async throws {
+        let asked = Asked()
+        try await withServer(claimApproval: { asked.note($0); return true }) { server in
+            let claim = DeviceClaim.make(name: "Living Room")
+            try await server.pair().authorize(claim)
+            _ = try await RemoteDeviceClaim.pair(
+                claim, host: "127.0.0.1", port: server.port, serverName: "Mac")
+            #expect(asked.all == [.init(deviceName: "Living Room", voucherName: "Test Phone")])
+            #expect(await server.devices.all().count == 2)
+        }
+    }
+
+    @Test("A no refuses the claim like any other refusal, and no device is added")
+    func denied() async throws {
+        try await withServer(claimApproval: { _ in false }) { server in
+            let claim = DeviceClaim.make(name: "Living Room")
+            try await server.pair().authorize(claim)
+            await expectError(.pairingRefused) {
+                _ = try await RemoteDeviceClaim.pair(
+                    claim, host: "127.0.0.1", port: server.port, serverName: "Mac",
+                    pollInterval: .milliseconds(20))
+            }
+            #expect(await server.devices.all().map(\.name) == ["Test Phone"])
+            // And it stays refused: the claim is gone, not paused.
+            await expectError(.pairingRefused) {
+                _ = try await RemoteDeviceClaim.pair(
+                    claim, host: "127.0.0.1", port: server.port, serverName: "Mac",
+                    pollInterval: .milliseconds(20))
+            }
+        }
+    }
+
+    @Test("A question nobody answers times out as a no, and is taken away")
+    func timeout() async throws {
+        let asked = Asked()
+        try await withServer(claimApproval: { request in
+            asked.note(request)
+            // Never answers; ends only when cancelled, as the prompt does.
+            await withTaskCancellationHandler {
+                try? await Task.sleep(for: .seconds(60))
+            } onCancel: { asked.noteCancelled() }
+            return true
+        }, claimApprovalTimeout: 0.2) { server in
+            let claim = DeviceClaim.make(name: "Living Room")
+            try await server.pair().authorize(claim)
+            await expectError(.pairingRefused) {
+                _ = try await RemoteDeviceClaim.pair(
+                    claim, host: "127.0.0.1", port: server.port, serverName: "Mac",
+                    pollInterval: .milliseconds(50))
+            }
+            #expect(asked.all.count == 1)
+            #expect(asked.wasCancelled)
+            #expect(await server.devices.all().map(\.name) == ["Test Phone"])
+        }
+    }
+
+    @Test("The TV waits while the Mac is asking, then gets its key when the user allows it")
+    func waitsForTheUser() async throws {
+        // The user says yes only once the TV has been told to wait, so the
+        // test does not depend on how fast the connection is made.
+        let told = Told()
+        try await withServer(claimApproval: { _ in
+            for _ in 0..<500 where !told.value { try? await Task.sleep(for: .milliseconds(10)) }
+            return told.value
+        }) { server in
+            let claim = DeviceClaim.make(name: "Living Room")
+            try await server.pair().authorize(claim)
+            let credentials = try await RemoteDeviceClaim.pair(
+                claim, host: "127.0.0.1", port: server.port, serverName: "Mac",
+                pollInterval: .milliseconds(50), awaitingApproval: { told.set() })
+            #expect(told.value)
+            #expect(await server.devices.all().count == 2)
+            _ = try await RemoteLibraryClient(credentials: credentials).connect()
+        }
+    }
+
+    @Test("Waiting longer than the TV is willing to is a refusal, and a second vouch does not ask again")
+    func impatientAndRepeated() async throws {
+        let asked = Asked()
+        try await withServer(claimApproval: { request in
+            asked.note(request)
+            try? await Task.sleep(for: .seconds(30))
+            return true
+        }) { server in
+            let claim = DeviceClaim.make(name: "Living Room")
+            let phone = try await server.pair()
+            try await phone.authorize(claim)
+            try await phone.authorize(claim)
+            await expectError(.pairingRefused) {
+                _ = try await RemoteDeviceClaim.pair(
+                    claim, host: "127.0.0.1", port: server.port, serverName: "Mac",
+                    approvalTimeout: 0.3, pollInterval: .milliseconds(50))
+            }
+            #expect(asked.all.count == 1)
+            #expect(await server.devices.all().count == 1)
+        }
+    }
+
+    final class Told: @unchecked Sendable {
+        private let lock = NSLock()
+        private var flag = false
+        func set() { lock.withLock { flag = true } }
+        var value: Bool { lock.withLock { flag } }
+    }
+
     @Test("A claim works once")
     func once() async throws {
         try await withServer { server in
@@ -143,11 +260,23 @@ struct DeviceClaimTests {
 @Suite("Device claims on the server")
 struct DeviceClaimServerTests {
 
-    private func make(clock: Clock) async throws -> (DeviceClaims, PairedDeviceStore, URL) {
+    private func make(
+        clock: Clock, approval: @escaping DeviceClaims.Approval = { _ in true }
+    ) async throws -> (DeviceClaims, PairedDeviceStore, URL) {
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("cadence-claims-\(UUID().uuidString)")
         let devices = try PairedDeviceStore(fileURL: directory.appendingPathComponent("devices.json"))
-        return (DeviceClaims(devices: devices, fingerprint: "ab", now: { clock.now }), devices, directory)
+        return (DeviceClaims(devices: devices, fingerprint: "ab", approval: approval,
+                             now: { clock.now }), devices, directory)
+    }
+
+    /// Waits for the approval, which is asked in the background, to be given.
+    private func settle(_ claims: DeviceClaims, _ id: String, _ nonce: String) async throws {
+        for _ in 0..<200 {
+            if await claims.proof(claim: id, nonce: nonce) != .awaitingApproval { return }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        Issue.record("The claim was never approved")
     }
 
     final class Clock: @unchecked Sendable {
@@ -160,11 +289,12 @@ struct DeviceClaimServerTests {
         let (claims, devices, directory) = try await make(clock: clock)
         defer { try? FileManager.default.removeItem(at: directory) }
         let claim = DeviceClaim.make(name: "TV")
-        let id = try #require(await claims.authorize(secret: claim.secret, name: claim.name)).claim
+        let id = try #require(await claims.authorize(secret: claim.secret, name: claim.name, voucher: "Phone")).claim
         let nonce = DeviceClaimProof.makeNonce()
-        #expect(await claims.proof(claim: id, nonce: nonce) != nil)
+        try await settle(claims, id, nonce)
+        #expect(await claims.proof(claim: id, nonce: nonce) != .refused)
         clock.now += 301
-        #expect(await claims.proof(claim: id, nonce: nonce) == nil)
+        #expect(await claims.proof(claim: id, nonce: nonce) == .refused)
         let confirmation = DeviceClaimProof.deviceConfirmation(secret: claim.secret, nonce: nonce, fingerprint: "ab")
         #expect(await claims.redeem(claim: id, nonce: nonce, confirmation: confirmation) == nil)
         #expect(await devices.all().isEmpty)
@@ -176,8 +306,9 @@ struct DeviceClaimServerTests {
         let (claims, devices, directory) = try await make(clock: clock)
         defer { try? FileManager.default.removeItem(at: directory) }
         let claim = DeviceClaim.make(name: "TV")
-        let id = try #require(await claims.authorize(secret: claim.secret, name: claim.name)).claim
+        let id = try #require(await claims.authorize(secret: claim.secret, name: claim.name, voucher: "Phone")).claim
         let nonce = DeviceClaimProof.makeNonce()
+        try await settle(claims, id, nonce)
         for _ in 0..<5 {
             #expect(await claims.redeem(claim: id, nonce: nonce, confirmation: "AAAA") == nil)
         }
@@ -192,8 +323,9 @@ struct DeviceClaimServerTests {
         let (claims, devices, directory) = try await make(clock: clock)
         defer { try? FileManager.default.removeItem(at: directory) }
         let claim = DeviceClaim.make(name: "TV")
-        let id = try #require(await claims.authorize(secret: claim.secret, name: claim.name)).claim
+        let id = try #require(await claims.authorize(secret: claim.secret, name: claim.name, voucher: "Phone")).claim
         let nonce = DeviceClaimProof.makeNonce()
+        try await settle(claims, id, nonce)
         let relayed = DeviceClaimProof.deviceConfirmation(secret: claim.secret, nonce: nonce, fingerprint: "cd")
         #expect(await claims.redeem(claim: id, nonce: nonce, confirmation: relayed) == nil)
         #expect(await devices.all().isEmpty)
@@ -204,12 +336,53 @@ struct DeviceClaimServerTests {
         let clock = Clock()
         let (claims, _, directory) = try await make(clock: clock)
         defer { try? FileManager.default.removeItem(at: directory) }
-        #expect(await claims.authorize(secret: "short", name: "TV") == nil)
+        #expect(await claims.authorize(secret: "short", name: "TV", voucher: "Phone") == nil)
         for _ in 0..<DeviceClaims.maximumPending {
-            #expect(await claims.authorize(secret: DeviceClaim.make(name: "x").secret, name: "TV") != nil)
+            #expect(await claims.authorize(secret: DeviceClaim.make(name: "x").secret, name: "TV", voucher: "Phone") != nil)
         }
-        #expect(await claims.authorize(secret: DeviceClaim.make(name: "x").secret, name: "TV") == nil)
+        #expect(await claims.authorize(secret: DeviceClaim.make(name: "x").secret, name: "TV", voucher: "Phone") == nil)
         clock.now += 301
-        #expect(await claims.authorize(secret: DeviceClaim.make(name: "x").secret, name: "TV") != nil)
+        #expect(await claims.authorize(secret: DeviceClaim.make(name: "x").secret, name: "TV", voucher: "Phone") != nil)
+    }
+}
+
+@Suite("Approving a claim on the server")
+struct DeviceClaimApprovalTests {
+
+    @Test("Until the user answers, the claim can be neither proven nor redeemed")
+    func nothingBeforeTheAnswer() async throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("cadence-claims-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let devices = try PairedDeviceStore(fileURL: directory.appendingPathComponent("devices.json"))
+        let gate = AsyncStream<Void>.makeStream()
+        let claims = DeviceClaims(devices: devices, fingerprint: "ab", approval: { _ in
+            for await _ in gate.stream { return true }
+            return false
+        })
+        let claim = DeviceClaim.make(name: "TV")
+        let id = try #require(await claims.authorize(secret: claim.secret, name: "TV", voucher: "Phone")).claim
+        let nonce = DeviceClaimProof.makeNonce()
+        #expect(await claims.proof(claim: id, nonce: nonce) == .awaitingApproval)
+        let confirmation = DeviceClaimProof.deviceConfirmation(secret: claim.secret, nonce: nonce, fingerprint: "ab")
+        #expect(await claims.redeem(claim: id, nonce: nonce, confirmation: confirmation) == nil)
+        #expect(await devices.all().isEmpty)
+
+        gate.continuation.yield()
+        for _ in 0..<200 where await claims.proof(claim: id, nonce: nonce) == .awaitingApproval {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(await claims.redeem(claim: id, nonce: nonce, confirmation: confirmation) != nil)
+        #expect(await devices.all().map(\.name) == ["TV"])
+    }
+
+    @Test("A claim that is not approved cannot be proven by an unknown id either way")
+    func unknown() async throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("cadence-claims-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let devices = try PairedDeviceStore(fileURL: directory.appendingPathComponent("devices.json"))
+        let claims = DeviceClaims(devices: devices, fingerprint: "ab", approval: { _ in false })
+        #expect(await claims.proof(claim: "nope", nonce: DeviceClaimProof.makeNonce()) == .refused)
     }
 }
